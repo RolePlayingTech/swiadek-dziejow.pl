@@ -15,6 +15,20 @@ The article pages load the Fraunces + Inter web fonts from Google Fonts; the CSP
 allows `fonts.googleapis.com` (styles) and `fonts.gstatic.com` (font files). The
 layout degrades to system serif/sans fonts if those hosts are blocked.
 
+The article interaction script is allowed by its SHA-256 hash in the CSP. The
+hash is computed from `PAGE_SCRIPT` at startup, so video controls and reading
+navigation work without enabling arbitrary inline JavaScript.
+
+Titles, excerpts and article HTML use short hyphens. Existing records are
+normalized when read, and new Mumro imports are normalized before storage.
+Article identifiers, slugs, publication states and timestamps are preserved.
+
+## Validation
+
+Run `npm test` to exercise the HTTP routes with an isolated temporary data
+directory. The test checks text normalization, draft visibility, JSON/RSS output
+and the CSP hash. It never writes to the production article store.
+
 ## Mumro route
 
 - `GET /api/mumro/articles` - Mumro CMS health-check, requires `Authorization: Bearer <MUMRO_CMS_SECRET>`

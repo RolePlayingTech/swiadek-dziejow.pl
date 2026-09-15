@@ -1,0 +1,13 @@
+{
+  "name": "swiadek-dziejow-site",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node dev-server.js",
+    "test": "npm --prefix articles-cms test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

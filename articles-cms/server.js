@@ -29,7 +29,7 @@ function withSecurityHeaders(res, contentType = "application/json; charset=utf-8
       "img-src 'self' https: data:",
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com",
-      "script-src 'self' https://app.mumro.io",
+      `script-src 'self' https://app.mumro.io 'sha256-${PAGE_SCRIPT_HASH}'`,
       "frame-src https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com https://www.instagram.com https://www.facebook.com https://www.tiktok.com https://www.dailymotion.com",
       "connect-src 'self'",
       "object-src 'none'",
@@ -66,6 +66,20 @@ function escapeHtml(value) {
 
 function escapeAttr(value) {
   return escapeHtml(value).replaceAll("`", "&#096;");
+}
+
+// Keep the site's punctuation consistent for existing and newly imported copy.
+function normalizeTypography(value) {
+  return String(value ?? "").replace(/\u2014|&mdash;|&#0*8212;|&#x0*2014;/gi, "-");
+}
+
+function normalizeArticleText(article) {
+  return {
+    ...article,
+    title: normalizeTypography(article.title),
+    excerpt: normalizeTypography(article.excerpt),
+    content_html: normalizeTypography(article.content_html),
+  };
 }
 
 function sanitizeHtml(value) {
@@ -223,7 +237,7 @@ async function loadArticles() {
   await ensureDataFile();
   const raw = await fs.readFile(DATA_FILE, "utf8");
   const parsed = JSON.parse(raw || "[]");
-  return Array.isArray(parsed) ? parsed : [];
+  return Array.isArray(parsed) ? parsed.map(normalizeArticleText) : [];
 }
 
 async function saveArticles(articles) {
@@ -339,10 +353,10 @@ function toStoredArticle(payload, articles) {
     mumro_site_id: site.id,
     site_name: site.name || null,
     site_domain: site.domain || null,
-    title: incoming.title.trim(),
+    title: normalizeTypography(incoming.title.trim()),
     slug,
-    excerpt: incoming.excerpt || "",
-    content_html: incoming.content_html || "",
+    excerpt: normalizeTypography(incoming.excerpt),
+    content_html: normalizeTypography(incoming.content_html),
     status,
     scheduled_at: incoming.scheduled_at || null,
     metadata: incoming.metadata || {},
@@ -518,7 +532,7 @@ function renderRelated(article, articles) {
 </aside>`;
 }
 
-const SITE_LOGO = `<a class="brand" href="/" aria-label="Świadek Dziejów — strona główna">
+const SITE_LOGO = `<a class="brand" href="/" aria-label="Świadek Dziejów - strona główna">
   <span class="brand-mark" aria-hidden="true">SD</span>
   <span class="brand-name">Świadek Dziejów</span>
 </a>`;
@@ -546,7 +560,7 @@ function pageShell({ title, description, canonicalUrl, body, extraHead = "", ogT
   <meta property="og:url" content="${escapeAttr(canonicalUrl)}">
   <meta name="twitter:card" content="summary_large_image">${ogImageTags}
   <link rel="canonical" href="${escapeAttr(canonicalUrl)}">
-  <link rel="alternate" type="application/rss+xml" title="Świadek Dziejów — artykuły" href="${BASE_URL}${ARTICLES_PATH}/feed.xml">
+  <link rel="alternate" type="application/rss+xml" title="Świadek Dziejów - artykuły" href="${BASE_URL}${ARTICLES_PATH}/feed.xml">
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -556,6 +570,7 @@ function pageShell({ title, description, canonicalUrl, body, extraHead = "", ogT
   ${extraHead}
 </head>
 <body class="${escapeAttr(bodyClass)}">
+  <a class="skip-link" href="#top">Przejdź do treści</a>
   <div class="reading-progress" aria-hidden="true"><span></span></div>
   <header class="site-header">
     <div class="wrap site-header-inner">
@@ -564,7 +579,7 @@ function pageShell({ title, description, canonicalUrl, body, extraHead = "", ogT
         <a href="${ARTICLES_PATH}">Artykuły</a>
         <a href="/historia-polski">Historia Polski</a>
         <a href="https://atlas.swiadek-dziejow.pl" target="_blank" rel="noopener noreferrer">Atlas</a>
-        <a class="site-link-cta" href="/">Strona główna</a>
+        <a class="site-link-cta" href="/o-projekcie">O projekcie</a>
       </nav>
     </div>
   </header>
@@ -577,15 +592,17 @@ ${body}
         <p class="footer-brand">Świadek Dziejów</p>
         <p class="footer-note">Historia opowiedziana z perspektywy kogoś, kto tam był.</p>
         <div class="footer-social">
-          <a href="https://www.youtube.com/@roleplayinglife_0x" target="_blank" rel="noopener noreferrer" aria-label="YouTube"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31 31 0 0 0 0 12a31 31 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31 31 0 0 0 24 12a31 31 0 0 0-.5-5.8zM9.5 15.5v-7l6.3 3.5-6.3 3.5z"/></svg></a>
+          <a href="https://www.youtube.com/@swiadek_dziejow" target="_blank" rel="noopener noreferrer" aria-label="YouTube"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31 31 0 0 0 0 12a31 31 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31 31 0 0 0 24 12a31 31 0 0 0-.5-5.8zM9.5 15.5v-7l6.3 3.5-6.3 3.5z"/></svg></a>
           <a href="https://www.instagram.com/swiadek_dziejow/" target="_blank" rel="noopener noreferrer" aria-label="Instagram"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="5.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="17.6" cy="6.4" r="1.3" fill="currentColor" stroke="none"/></svg></a>
           <a href="https://www.facebook.com/profile.php?id=61588448017737" target="_blank" rel="noopener noreferrer" aria-label="Facebook"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M22 12a10 10 0 1 0-11.6 9.9v-7H7.9V12h2.5V9.8c0-2.5 1.5-3.9 3.8-3.9 1.1 0 2.2.2 2.2.2v2.5h-1.3c-1.2 0-1.6.8-1.6 1.6V12h2.8l-.4 2.9h-2.4v7A10 10 0 0 0 22 12z"/></svg></a>
         </div>
       </div>
       <nav class="footer-links" aria-label="Stopka">
         <a href="${ARTICLES_PATH}">Wszystkie artykuły</a>
-        <a href="https://www.youtube.com/@roleplayinglife_0x" target="_blank" rel="noopener noreferrer">YouTube</a>
+        <a href="https://www.youtube.com/@swiadek_dziejow" target="_blank" rel="noopener noreferrer">YouTube</a>
         <a href="${ARTICLES_PATH}/feed.xml">Kanał RSS</a>
+        <a href="/o-projekcie">O projekcie i autorze</a>
+        <a href="/warsztat-historyczny">Warsztat czytania źródeł</a>
         <a href="/">Strona główna</a>
       </nav>
     </div>
@@ -639,7 +656,7 @@ ${rest.length ? `<section class="wrap grid-section"><p class="kicker grid-kicker
 
   return pageShell({
     title: "Artykuły",
-    description: "Dłuższe artykuły historyczne Świadka Dziejów — eseje o ludziach, decyzjach i epokach.",
+    description: "Dłuższe artykuły historyczne Świadka Dziejów - eseje o ludziach, decyzjach i epokach.",
     canonicalUrl: `${BASE_URL}${ARTICLES_PATH}`,
     ogType: "website",
     bodyClass: "page-index",
@@ -678,6 +695,7 @@ function renderArticle(article, articles) {
       <span>${escapeHtml(readingLabel(article))}</span>
     </div>
     ${tags}
+    <p class="editorial-note">Świadek Dziejów · <a href="/o-projekcie#autor">Poznaj autora projektu</a> · <a href="/o-projekcie#kontakt">Zgłoś uwagę do tekstu</a></p>
   </header>
   <div class="article-body wrap${tocBlock ? " has-toc" : ""}">
     ${tocBlock ? `<div class="toc-col">${tocBlock}</div>` : ""}
@@ -745,7 +763,7 @@ function feedXml(articles) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0">
 <channel>
-  <title>Świadek Dziejów — artykuły historyczne</title>
+  <title>Świadek Dziejów - artykuły historyczne</title>
   <link>${BASE_URL}${ARTICLES_PATH}</link>
   <description>Dłuższe artykuły historyczne Świadka Dziejów.</description>
   <language>pl-PL</language>
@@ -898,7 +916,7 @@ const PAGE_STYLES = `
   --bg-soft: #0e0c11;
   --fg: #f1ece2;
   --muted: rgba(241, 236, 226, 0.68);
-  --dim: rgba(241, 236, 226, 0.44);
+  --dim: rgba(241, 236, 226, 0.66);
   --faint: rgba(241, 236, 226, 0.14);
   --accent: #d4a054;
   --accent-bright: #f0c878;
@@ -911,6 +929,10 @@ const PAGE_STYLES = `
   --read: min(720px, calc(100% - 40px));
 }
 * { box-sizing: border-box; }
+.skip-link { position: absolute; top: -80px; left: 16px; z-index: 200; padding: 12px 18px; background: var(--accent-bright); color: #14100a; border-radius: 8px; }
+.skip-link:focus { top: 12px; }
+.editorial-note { color: var(--muted); font-size: 13px; margin-top: 24px; }
+.editorial-note a { color: var(--accent-bright); text-decoration: underline; text-underline-offset: 4px; }
 html { scroll-behavior: smooth; scroll-padding-top: 96px; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
@@ -983,7 +1005,7 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 600; letter-spacing: -0.015
 /* grid */
 .grid-section { padding: 46px 0 90px; }
 .grid-kicker { margin-bottom: 22px; }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 18px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 18px; }
 .card { position: relative; display: flex; flex-direction: column; min-height: 230px; padding: 26px; border: 1px solid var(--line); border-radius: 18px; background: linear-gradient(150deg, rgba(255, 255, 255, .045), rgba(0, 0, 0, .18)); transition: transform .25s ease, border-color .25s ease, box-shadow .25s ease; }
 .card:hover { transform: translateY(-4px); border-color: var(--accent-line); box-shadow: 0 22px 60px rgba(0, 0, 0, .3); }
 .card-meta { display: flex; align-items: center; gap: 10px; color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .16em; margin-bottom: 16px; }
@@ -998,7 +1020,7 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 600; letter-spacing: -0.015
 .article-head { padding: 84px 0 0; max-width: 56rem; }
 .article-head h1 { font-size: clamp(2.3rem, 5.4vw, 4rem); line-height: 1.04; margin: 0; max-width: 20ch; text-wrap: balance; }
 .article-standfirst { color: var(--muted); font-size: clamp(1.1rem, 2vw, 1.3rem); line-height: 1.6; margin: 22px 0 0; max-width: 54ch; font-family: var(--serif); font-weight: 400; }
-.article-meta { display: flex; align-items: center; gap: 12px; color: var(--dim); font-size: 12px; text-transform: uppercase; letter-spacing: .16em; margin: 28px 0 0; }
+.article-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; color: var(--dim); font-size: 12px; text-transform: uppercase; letter-spacing: .16em; margin: 28px 0 0; }
 .tag-row { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 22px 0 0; }
 .tag { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--faint); border-radius: 999px; padding: 5px 12px; }
 
@@ -1035,7 +1057,7 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 600; letter-spacing: -0.015
 .content .film-link { display: inline-flex; align-items: center; gap: 10px; margin-top: .4rem; padding: 13px 20px; border: 1px solid var(--accent-line); border-radius: 12px; background: rgba(212, 160, 84, .1); color: var(--accent-bright); text-decoration: none; font-weight: 700; font-size: .95rem; }
 .content .film-link:hover { border-color: rgba(240, 200, 120, .6); background: rgba(212, 160, 84, .16); }
 .content img, .content video, .content iframe { max-width: 100%; border-radius: 14px; border: 1px solid var(--line); background: #050505; }
-.content iframe { width: 100%; min-height: 420px; }
+.content iframe { width: 100%; min-height: 0; aspect-ratio: 16 / 9; }
 .content figure { margin: 1.6em 0; }
 .content figcaption { color: var(--dim); font-size: .85rem; margin-top: 8px; text-align: center; }
 .yt-embed { margin: 1.9em 0; }
@@ -1154,9 +1176,11 @@ const PAGE_SCRIPT = `
 })();
 `;
 
+const PAGE_SCRIPT_HASH = crypto.createHash("sha256").update(PAGE_SCRIPT).digest("base64");
+
 await ensureDataFile();
 
 const server = http.createServer(handler);
 server.listen(PORT, HOST, () => {
-  console.log(`Articles CMS listening on http://${HOST}:${PORT}`);
+  console.log(`Articles CMS listening on http://${HOST}:${server.address().port}`);
 });

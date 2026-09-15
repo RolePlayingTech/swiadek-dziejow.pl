@@ -159,7 +159,7 @@ const server = http.createServer((req, res) => {
 startCms();
 server.listen(PORT, HOST, () => {
   console.log("");
-  console.log("  Świadek Dziejów — dev-server");
+  console.log("  Świadek Dziejów - dev-server");
   console.log(`  Strona:    http://${HOST}:${PORT}`);
   console.log(`  Artykuły:  http://${HOST}:${PORT}/artykuly-historyczne  (proxy -> CMS:${CMS_PORT})`);
   console.log("  Zatrzymaj: Ctrl+C");

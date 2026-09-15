@@ -1,5 +1,5 @@
 /* ============================================================================
-   Świadek Dziejów — strona główna (logika, vanilla JS)
+   Świadek Dziejów - strona główna (logika, vanilla JS)
    ========================================================================== */
 (function () {
   "use strict";
@@ -45,15 +45,26 @@
     var toggle = document.querySelector(".nav-toggle");
     var links = document.getElementById("navLinks");
     if (!toggle || !links) return;
+    document.documentElement.classList.add("js-nav");
+    function closeMenu(restoreFocus) {
+      links.classList.remove("open");
+      toggle.setAttribute("aria-expanded", "false");
+      toggle.setAttribute("aria-label", "Otwórz menu");
+      if (restoreFocus) toggle.focus();
+    }
     toggle.addEventListener("click", function () {
       var open = links.classList.toggle("open");
       toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      toggle.setAttribute("aria-label", open ? "Zamknij menu" : "Otwórz menu");
     });
     links.addEventListener("click", function (event) {
-      if (event.target.closest("a")) {
-        links.classList.remove("open");
-        toggle.setAttribute("aria-expanded", "false");
-      }
+      if (event.target.closest("a")) closeMenu(false);
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && links.classList.contains("open")) closeMenu(true);
+    });
+    document.addEventListener("click", function (event) {
+      if (!event.target.closest(".site-header")) closeMenu(false);
     });
   }
 
@@ -73,67 +84,10 @@
         }
       });
     }, { rootMargin: "0px 0px -10% 0px", threshold: 0.12 });
-    items.forEach(function (el) { observer.observe(el); });
-  }
-
-  /* ---- count-up stats ---- */
-  function animateCount(el) {
-    var target = parseInt(el.getAttribute("data-count"), 10);
-    var suffix = el.getAttribute("data-suffix") || "";
-    if (!isFinite(target)) return;
-    if (reduceMotion) { el.textContent = target.toLocaleString("pl-PL") + suffix; return; }
-    var start = performance.now();
-    var duration = 1600;
-    var step = function (now) {
-      var p = Math.min((now - start) / duration, 1);
-      var eased = 1 - Math.pow(1 - p, 3);
-      el.textContent = Math.round(target * eased).toLocaleString("pl-PL") + suffix;
-      if (p < 1) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  }
-  function initCounters() {
-    var nums = Array.prototype.slice.call(document.querySelectorAll("[data-count]"));
-    if (!nums.length) return;
-    if (!("IntersectionObserver" in window)) { nums.forEach(animateCount); return; }
-    var observer = new IntersectionObserver(function (entries) {
-      entries.forEach(function (entry) {
-        if (entry.isIntersecting) { animateCount(entry.target); observer.unobserve(entry.target); }
-      });
-    }, { threshold: 0.5 });
-    nums.forEach(function (el) { observer.observe(el); });
-  }
-
-  /* ---- typewriter tagline ---- */
-  function initTyped() {
-    var el = document.getElementById("typed");
-    if (!el) return;
-    var cursor = el.querySelector(".cursor");
-    var words = (el.getAttribute("data-words") || "").split("|").filter(Boolean);
-    if (!words.length) return;
-
-    if (reduceMotion) {
-      el.insertBefore(document.createTextNode(words[0] + " "), cursor);
-      return;
-    }
-
-    var textNode = document.createTextNode("");
-    el.insertBefore(textNode, cursor);
-    var wi = 0, ci = 0, deleting = false;
-
-    var loop = function () {
-      var word = words[wi];
-      if (deleting) {
-        ci--; textNode.textContent = word.slice(0, ci);
-        if (ci <= 0) { deleting = false; wi = (wi + 1) % words.length; setTimeout(loop, 380); return; }
-        setTimeout(loop, 28);
-      } else {
-        ci++; textNode.textContent = word.slice(0, ci);
-        if (ci >= word.length) { deleting = true; setTimeout(loop, 1900); return; }
-        setTimeout(loop, 55);
-      }
-    };
-    setTimeout(loop, 500);
+    items.forEach(function (el) {
+      el.classList.add("will-reveal");
+      observer.observe(el);
+    });
   }
 
   /* ---- marquee ---- */
@@ -228,9 +182,17 @@
   function initArticles() {
     if (!document.getElementById("articlesGrid")) return;
     fetch("/artykuly-historyczne/feed.json", { headers: { Accept: "application/json" } })
-      .then(function (r) { return r.ok ? r.json() : { items: [] }; })
-      .then(function (data) { renderArticles(Array.isArray(data.items) ? data.items : []); })
-      .catch(function () { renderArticles([]); });
+      .then(function (r) {
+        if (!r.ok) throw new Error("Article feed unavailable");
+        return r.json();
+      })
+      .then(function (data) {
+        if (!Array.isArray(data.items)) throw new Error("Invalid article feed");
+        renderArticles(data.items);
+      })
+      .catch(function () {
+        // Keep the useful HTML link when the feed cannot be loaded.
+      });
   }
 
   function initYear() {
@@ -246,8 +208,6 @@
     initMarquee();
     initEditorial();
     initReveal();
-    initCounters();
-    initTyped();
     initArticles();
     initYear();
   });
