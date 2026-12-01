@@ -1,4 +1,4 @@
-name: Testy CMS
+name: Testy CMS, Harness i E2E
 
 on:
   pull_request:
@@ -9,7 +9,8 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  unit-and-harness:
+    name: Harness, Security & CMS Stress Tests
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -20,3 +21,20 @@ jobs:
         with:
           node-version: '22'
       - run: npm test
+
+  e2e-playwright:
+    name: Playwright E2E, Mobile & WCAG (axe-core)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: unit-and-harness
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e

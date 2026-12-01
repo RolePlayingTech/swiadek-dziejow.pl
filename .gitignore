@@ -9,6 +9,14 @@ node_modules/
 *.m4v
 *.webm
 
+# Runtime CMS storage, locks, atomic write temp files, and deploy runtime artifacts.
+articles-cms/.local-data/
+articles-cms/data/*.tmp
+articles-cms/data/*.lock
+html/deploy-manifest.json
+playwright-report/
+test-results/
+
 # Local-only: editor settings and backup of the previous Next.js homepage export.
 .vscode/
 .backup/

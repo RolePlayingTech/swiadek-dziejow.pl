@@ -1,0 +1,83 @@
+{
+  "version": "1.0.0",
+  "project": "swiadek-dziejow",
+  "primary_repo": "RolePlayingTech/swiadek-dziejow.pl",
+  "required_docs": [
+    "AGENTS.md",
+    "docs/agent/audit-2026-12-01.md",
+    "docs/agent/decisions.md",
+    "docs/agent/handoff.md",
+    "docs/agent/deployment.md",
+    "docs/agent/security.md",
+    "docs/agent/testing.md"
+  ],
+  "required_scripts": [
+    "scripts/backup-articles.mjs",
+    "scripts/check-harness.mjs",
+    "scripts/deploy.sh",
+    "scripts/rollback.sh",
+    "scripts/smoke-test.mjs"
+  ],
+  "required_configs": [
+    "deploy/nginx/swiadek-dziejow.pl.conf",
+    "deploy/nginx/atlas.swiadek-dziejow.pl.conf",
+    "deploy/nginx/snippets/swiadek-security-headers.conf",
+    "deploy/nginx/snippets/swiadek-proxy-hide-sec.conf",
+    "deploy/systemd/swiadek-dziejow-articles.service",
+    "articles-cms/fixtures/articles.seed.json"
+  ],
+  "repositories": [
+    {
+      "name": "swiadek-dziejow.pl",
+      "repo": "RolePlayingTech/swiadek-dziejow.pl",
+      "visibility": "public",
+      "server_path": "/var/www/swiadek-dziejow.pl",
+      "runtime": "Nginx static html/ + Node.js articles-cms on 127.0.0.1:3004",
+      "persistent_data": "/var/lib/swiadek-dziejow-articles/articles.json"
+    },
+    {
+      "name": "swiadek-dziejow-historia-polski",
+      "repo": "RolePlayingTech/swiadek-dziejow-historia-polski",
+      "visibility": "private",
+      "server_path": "/var/www/swiadek-dziejow.pl/html/historia-polski",
+      "runtime": "Next.js static export (basePath /historia-polski)"
+    },
+    {
+      "name": "atlas-swiadek-dziejow",
+      "repo": "RolePlayingTech/atlas-swiadek-dziejow",
+      "visibility": "private",
+      "server_path": "/var/www/atlas.swiadek-dziejow.pl/html",
+      "runtime": "Vite + globe.gl static SPA on atlas.swiadek-dziejow.pl"
+    },
+    {
+      "name": "historia-technologii",
+      "repo": null,
+      "source_note": "Built from owner workstation C:\\repos\\swiadek-dziejow\\technologia (see Issue #21)",
+      "server_path": "/var/www/historia-technologii",
+      "runtime": "Next.js standalone on 127.0.0.1:3003 (systemd swiadek-historia-technologii.service)"
+    },
+    {
+      "name": "swiadek-dziejow-milionerzy-1923",
+      "repo": "RolePlayingTech/swiadek-dziejow-milionerzy-1923",
+      "visibility": "public",
+      "server_path": "/var/www/swiadek-milionerzy-1923",
+      "runtime": "Next.js standalone on 127.0.0.1:3006 (systemd swiadek-milionerzy-1923.service)",
+      "persistent_data": "/var/www/swiadek-milionerzy-1923/persistent-data"
+    },
+    {
+      "name": "swiadek-dziejow-wielki-trebusz",
+      "repo": "RolePlayingTech/swiadek-dziejow-wielki-trebusz",
+      "visibility": "public",
+      "server_path": "/var/www/swiadek-wielki-trebusz",
+      "runtime": "Next.js + R3F standalone on 127.0.0.1:3007 (systemd swiadek-wielki-trebusz.service)",
+      "persistent_data": "/var/lib/swiadek-wielki-trebusz"
+    }
+  ],
+  "commands": {
+    "dev": "npm run dev",
+    "test": "npm test",
+    "test_e2e": "npm run test:e2e",
+    "check_harness": "npm run check:harness",
+    "smoke": "npm run smoke"
+  }
+}

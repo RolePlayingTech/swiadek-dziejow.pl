@@ -93,26 +93,26 @@ a:focus-visible, button:focus-visible {
 /* ---------- header ---------- */
 .site-header {
   position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
-  z-index: 110; width: min(1080px, calc(100% - 24px));
-  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  z-index: 110; width: min(1180px, calc(100% - 24px));
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 9px 9px 9px 16px; border: 1px solid var(--line); border-radius: 14px;
-  background: rgba(8, 7, 10, 0.72); backdrop-filter: blur(18px);
+  background: rgba(8, 7, 10, 0.78); backdrop-filter: blur(18px);
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.3);
   transition: background 0.3s ease, box-shadow 0.3s ease;
 }
-.site-header.is-scrolled { background: rgba(8, 7, 10, 0.9); }
-.brand { display: inline-flex; align-items: center; gap: 11px; }
+.site-header.is-scrolled { background: rgba(8, 7, 10, 0.92); }
+.brand { display: inline-flex; align-items: center; gap: 11px; flex-shrink: 0; white-space: nowrap; }
 .brand-mark {
   display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 9px;
   font-family: var(--serif); font-weight: 700; font-size: 13px; color: #14100a;
   background: linear-gradient(135deg, var(--accent-bright), var(--accent));
 }
 .brand-name { font-family: var(--serif); font-weight: 600; font-size: 15px; }
-.nav-links { display: flex; align-items: center; gap: 2px; font-size: 13px; }
-.nav-links a { color: var(--muted); padding: 8px 13px; border-radius: 9px; transition: color 0.2s ease, background 0.2s ease; }
-.nav-links a:hover { color: var(--fg); background: rgba(255, 255, 255, 0.05); }
-.nav-cta { color: var(--accent-bright) !important; border: 1px solid var(--accent-line); }
-.nav-cta:hover { border-color: rgba(240, 200, 120, 0.5); }
+.nav-links { display: flex; align-items: center; gap: 2px; font-size: 12.5px; }
+.nav-links a { color: var(--muted); padding: 7px 10px; border-radius: 9px; white-space: nowrap; transition: color 0.2s ease, background 0.2s ease; }
+.nav-links a:hover, .nav-links a[aria-current="page"] { color: var(--fg); background: rgba(255, 255, 255, 0.06); }
+.nav-cta { color: var(--accent-bright) !important; border: 1px solid var(--accent-line); margin-left: 3px; }
+.nav-cta:hover { border-color: rgba(240, 200, 120, 0.55); }
 .nav-toggle {
   display: none; width: 40px; height: 40px; border: 1px solid var(--line); border-radius: 10px;
   background: rgba(255, 255, 255, 0.04); color: var(--fg); cursor: pointer; padding: 0;
@@ -289,7 +289,7 @@ a:focus-visible, button:focus-visible {
 @media (min-width: 640px) { .stats { grid-template-columns: repeat(4, 1fr); } }
 @media (min-width: 760px) { .narrative-cols { grid-template-columns: 1fr 1fr; gap: 50px; } }
 
-@media (max-width: 860px) {
+@media (max-width: 1080px) {
   .js-nav .nav-links {
     position: absolute; top: calc(100% + 10px); right: 0; left: 0; flex-direction: column; align-items: stretch;
     gap: 4px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: rgba(8, 7, 10, 0.96);
@@ -297,6 +297,8 @@ a:focus-visible, button:focus-visible {
     opacity: 0; visibility: hidden; transform: translateY(-8px); transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s;
   }
   .js-nav .nav-links.open { opacity: 1; visibility: visible; transform: none; }
+  .js-nav .nav-links a { padding: 10px 12px; font-size: 14px; }
+  .js-nav .nav-cta { margin-left: 0; margin-top: 4px; text-align: center; }
   .js-nav .nav-toggle { display: block; }
   html:not(.js-nav) .site-header { position: relative; top: 12px; flex-wrap: wrap; }
   html:not(.js-nav) .nav-links { flex-wrap: wrap; }
@@ -452,6 +454,7 @@ a:focus-visible, button:focus-visible {
 .workshop-step details p:last-child { margin-bottom: 0; }
 .lesson-meta { display: flex; flex-wrap: wrap; gap: 12px 24px; color: var(--accent-bright); font-size: 14px; }
 .print-button { margin-top: 20px; }
+html:not(.js-nav) #printWorkshop { display: none !important; }
 [hidden] { display: none !important; }
 @media (max-width: 760px) {
   .films-grid { grid-template-columns: 1fr; }

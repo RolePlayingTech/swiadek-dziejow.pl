@@ -5,7 +5,15 @@
   "type": "module",
   "scripts": {
     "dev": "node dev-server.js",
-    "test": "npm --prefix articles-cms test"
+    "test": "node scripts/check-harness.mjs && npm --prefix articles-cms test",
+    "test:e2e": "playwright test",
+    "check:harness": "node scripts/check-harness.mjs",
+    "smoke": "node scripts/smoke-test.mjs",
+    "backup:articles": "node scripts/backup-articles.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.52.0",
+    "axe-core": "^4.10.2"
   },
   "engines": {
     "node": ">=20"

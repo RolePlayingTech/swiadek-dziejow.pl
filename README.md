@@ -63,22 +63,21 @@ Ilustracje w treści są podawane w WebP, a obrazy do podglądów udostępnień 
 ## Wdrożenie
 
 Nginx czyta pliki publiczne z katalogu `html/` produkcyjnego checkoutu.
-Zmiany CMS wymagają restartu usługi `swiadek-dziejow-articles.service`. Dane
-z Mumro pozostają w katalogu danych CMS. Wdrażanie kodu jest wykonywane przez
-`git merge --ff-only origin/main`. Przy aktualizacji zachowaj lokalny plik artykułów.
+Produkcyjne dane artykułów CMS rezydują poza repozytorium w `/var/lib/swiadek-dziejow-articles/articles.json` (`ARTICLES_DATA_DIR` w [jednostce systemd](deploy/systemd/swiadek-dziejow-articles.service)), dzięki czemu `git merge --ff-only origin/main` nigdy nie nadpisuje żywych publikacji.
 
-Konfigurację domeny przechowuje [plik Nginx](deploy/nginx/swiadek-dziejow.pl.conf).
-Przy zmianie konfiguracji wykonaj kopię aktywnego pliku, wgraj nową wersję do
-`/etc/nginx/sites-available/swiadek-dziejow.pl`, uruchom `sudo nginx -t`
-i po udanym teście odśwież konfigurację poleceniem `sudo systemctl reload nginx`.
-Sprawdź po wdrożeniu mapę witryny, działanie przekierowań i dowolny artykuł.
+Zalecane wdrożenie ze sprawdzeniem preflight, backupem artykułów, manifestem SHA i automatycznym smoke-testem:
+
+```bash
+./scripts/deploy.sh
+```
+
+Szczegółowe procedury wdrożenia, aktualizacji Nginx (`--with-system`), publikacji artykułów bez udziału Mumro oraz rollbacku (`./scripts/rollback.sh`) opisują [instrukcja wdrożeń](docs/agent/deployment.md) oraz [AGENTS.md](AGENTS.md).
 
 ## Sprawdzenie
 
 ```bash
 npm test
+npm run test:e2e
 ```
 
-Test uruchamia osobny CMS na wolnym porcie i używa danych tymczasowych. Sprawdza
-normalizację interpunkcji, kanały publikacji, przekierowania, mapę witryny, dane
-strukturalne, widoczność szkiców i politykę CSP dla skryptu artykułów.
+`npm test` weryfikuje kontrakt harnessu, skanuje repozytorium przeciw wyciekowi sekretów oraz uruchamia testy jednostkowe, bezpieczeństwa (allowlista HTML/XSS) i współbieżności CMS na izolowanych danych tymczasowych. `npm run test:e2e` uruchamia testy przeglądarkowe Playwright (desktop + mobile) oraz kontrolę dostępności WCAG (`axe-core`).

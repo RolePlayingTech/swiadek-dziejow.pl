@@ -106,6 +106,14 @@ async function serveStatic(req, res) {
   }
 
   if (stat && stat.isDirectory()) {
+    const reqUrl = req.url || "/";
+    const qIdx = reqUrl.indexOf("?");
+    const reqPathname = qIdx === -1 ? reqUrl : reqUrl.slice(0, qIdx);
+    const reqSearch = qIdx === -1 ? "" : reqUrl.slice(qIdx);
+    if (!reqPathname.endsWith("/")) {
+      res.writeHead(301, { Location: `${reqPathname}/${reqSearch}` }).end();
+      return;
+    }
     target = path.join(target, "index.html");
     try {
       stat = await fsp.stat(target);
@@ -127,11 +135,18 @@ async function serveStatic(req, res) {
 
   if (!stat || !stat.isFile()) {
     const notFound = path.join(ROOT, "404.html");
+    const errorHeaders = {
+      "Content-Type": MIME[".html"],
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "SAMEORIGIN",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    };
     if (fs.existsSync(notFound)) {
-      res.writeHead(404, { "Content-Type": MIME[".html"] });
+      res.writeHead(404, errorHeaders);
       fs.createReadStream(notFound).pipe(res);
     } else {
-      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" }).end("404 Not Found");
+      res.writeHead(404, { ...errorHeaders, "Content-Type": "text/plain; charset=utf-8" }).end("404 Not Found");
     }
     return;
   }
@@ -141,13 +156,34 @@ async function serveStatic(req, res) {
     "Content-Type": MIME[ext] || "application/octet-stream",
     "Cache-Control": "no-cache",
     "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "SAMEORIGIN",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
   });
   fs.createReadStream(target).pipe(res);
 }
 
+const CANONICAL_REDIRECTS = new Map([
+  ["/index.html", "/"],
+  ["/historia-polski", "/historia-polski/"],
+  ["/historia-polski/index.html", "/historia-polski/"],
+  ["/o-projekcie.html", "/o-projekcie"],
+  ["/o-projekcie/", "/o-projekcie"],
+  ["/warsztat-historyczny.html", "/warsztat-historyczny"],
+  ["/warsztat-historyczny/", "/warsztat-historyczny"],
+]);
+
 const server = http.createServer((req, res) => {
   const url = req.url || "/";
-  const pathname = url.split("?", 1)[0];
+  const qIndex = url.indexOf("?");
+  const pathname = qIndex === -1 ? url : url.slice(0, qIndex);
+  const search = qIndex === -1 ? "" : url.slice(qIndex);
+
+  if (CANONICAL_REDIRECTS.has(pathname)) {
+    res.writeHead(301, { Location: CANONICAL_REDIRECTS.get(pathname) + search }).end();
+    return;
+  }
+
   if (pathname === "/artykuly-historyczne" || pathname.startsWith("/artykuly-historyczne/") || pathname.startsWith("/api/mumro")) {
     proxyToCms(req, res);
     return;
