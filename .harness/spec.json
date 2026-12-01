@@ -11,7 +11,8 @@
     "docs/agent/security.md",
     "docs/agent/testing.md",
     "docs/agent/hosting-benchmark.md",
-    "docs/agent/analytics-mumro.md"
+    "docs/agent/analytics-mumro.md",
+    "docs/agent/raport-koncowy-2026-12-01.md"
   ],
   "required_scripts": [
     "scripts/backup-articles.mjs",
