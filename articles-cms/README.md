@@ -39,9 +39,9 @@ The service expects Mumro's custom CMS payload with `article` and `site` objects
 Published articles are public immediately. Future articles become public after
 their scheduled date. Drafts are stored but not listed publicly.
 
-## Runtime
+## Runtime & Data Separation
 
-Systemd unit:
+Systemd unit (`deploy/systemd/swiadek-dziejow-articles.service`):
 
 ```bash
 systemctl status swiadek-dziejow-articles.service
@@ -56,8 +56,13 @@ Environment file:
 The env file stores the shared Mumro CMS secret and must not be committed or
 served publicly.
 
-Data file:
+Production data file (`ARTICLES_DATA_DIR`):
 
 ```text
-/var/www/swiadek-dziejow.pl/articles-cms/data/articles.json
+/var/lib/swiadek-dziejow-articles/articles.json
 ```
+
+Local development (`npm run dev` without `ARTICLES_DATA_DIR`) uses the untracked
+`articles-cms/.local-data/articles.json` seeded automatically from
+`articles-cms/fixtures/articles.seed.json`. Backups and migrations are managed via
+`node scripts/backup-articles.mjs`.

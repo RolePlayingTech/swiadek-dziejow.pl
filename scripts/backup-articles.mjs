@@ -1,0 +1,186 @@
+#!/usr/bin/env node
+import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, "..");
+
+function parseArgs(argv) {
+  const opts = {
+    source: process.env.ARTICLES_DATA_FILE ||
+      path.join(process.env.ARTICLES_DATA_DIR || "/var/lib/swiadek-dziejow-articles", "articles.json"),
+    backupDir: process.env.ARTICLES_BACKUP_DIR || "/var/lib/swiadek-dziejow-articles/backups",
+    keep: 14,
+    migrateTo: "",
+    restoreFrom: "",
+    target: "",
+    verifyOnly: "",
+    force: false,
+  };
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--source" && argv[i + 1]) opts.source = path.resolve(argv[++i]);
+    else if (arg === "--backup-dir" && argv[i + 1]) opts.backupDir = path.resolve(argv[++i]);
+    else if (arg === "--keep" && argv[i + 1]) opts.keep = Math.max(1, Number.parseInt(argv[++i], 10) || 14);
+    else if (arg === "--migrate-to" && argv[i + 1]) opts.migrateTo = path.resolve(argv[++i]);
+    else if (arg === "--restore" && argv[i + 1]) opts.restoreFrom = path.resolve(argv[++i]);
+    else if (arg === "--target" && argv[i + 1]) opts.target = path.resolve(argv[++i]);
+    else if (arg === "--verify" && argv[i + 1]) opts.verifyOnly = path.resolve(argv[++i]);
+    else if (arg === "--force") opts.force = true;
+  }
+  return opts;
+}
+
+function sha256Hex(content) {
+  return crypto.createHash("sha256").update(content).digest("hex");
+}
+
+async function atomicWrite(targetPath, content, mode = 0o600) {
+  await fs.mkdir(path.dirname(targetPath), { recursive: true, mode: 0o700 });
+  const tmp = `${targetPath}.${process.pid}.${Date.now()}.${crypto.randomUUID()}.tmp`;
+  let handle = null;
+  try {
+    handle = await fs.open(tmp, "wx", mode);
+    await handle.writeFile(content);
+    await handle.sync();
+    await handle.close();
+    handle = null;
+    await fs.rename(tmp, targetPath);
+  } catch (err) {
+    if (handle) await handle.close().catch(() => {});
+    await fs.unlink(tmp).catch(() => {});
+    throw err;
+  }
+}
+
+async function readAndValidateArticles(filePath) {
+  const raw = await fs.readFile(filePath, "utf8");
+  const parsed = JSON.parse(raw);
+  if (!Array.isArray(parsed)) {
+    throw new Error(`Invalid articles JSON in ${filePath}: root must be an array.`);
+  }
+  for (const item of parsed) {
+    if (!item || typeof item !== "object" || !item.slug || !item.title) {
+      throw new Error(`Invalid article entry in ${filePath}: missing slug or title.`);
+    }
+  }
+  return { raw, parsed, sha256: sha256Hex(raw) };
+}
+
+async function pruneOldBackups(backupDir, keep) {
+  const entries = await fs.readdir(backupDir).catch(() => []);
+  const jsonBackups = entries
+    .filter((name) => /^articles-\d{8}T\d{6}Z-[a-f0-9]{8}\.json$/.test(name))
+    .sort()
+    .reverse();
+
+  for (const stale of jsonBackups.slice(keep)) {
+    await fs.unlink(path.join(backupDir, stale)).catch(() => {});
+    await fs.unlink(path.join(backupDir, `${stale}.sha256`)).catch(() => {});
+  }
+}
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+
+  if (opts.verifyOnly) {
+    const info = await readAndValidateArticles(opts.verifyOnly);
+    const sumFile = `${opts.verifyOnly}.sha256`;
+    let checksumVerified = false;
+    try {
+      const expected = (await fs.readFile(sumFile, "utf8")).trim().split(/\s+/)[0];
+      if (expected !== info.sha256) {
+        throw new Error(`SHA-256 mismatch: expected ${expected}, got ${info.sha256}`);
+      }
+      checksumVerified = true;
+    } catch (err) {
+      if (err?.code !== "ENOENT") throw err;
+    }
+    console.log(JSON.stringify({ ok: true, file: opts.verifyOnly, records: info.parsed.length, sha256: info.sha256, checksumVerified }));
+    return;
+  }
+
+  if (opts.restoreFrom) {
+    const target = opts.target || opts.source;
+    const backup = await readAndValidateArticles(opts.restoreFrom);
+    await atomicWrite(target, backup.raw, 0o640);
+    const restored = await readAndValidateArticles(target);
+    if (restored.sha256 !== backup.sha256) {
+      throw new Error("Post-restore SHA-256 verification failed.");
+    }
+    console.log(JSON.stringify({ ok: true, action: "restore", target, records: restored.parsed.length, sha256: restored.sha256 }));
+    return;
+  }
+
+  // Fallback to legacy repo file if primary source doesn't exist yet
+  let sourcePath = opts.source;
+  try {
+    await fs.access(sourcePath);
+  } catch {
+    const legacy = path.join(REPO_ROOT, "articles-cms", "data", "articles.json");
+    await fs.access(legacy);
+    sourcePath = legacy;
+  }
+
+  const source = await readAndValidateArticles(sourcePath);
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+  const backupName = `articles-${stamp}-${source.sha256.slice(0, 8)}.json`;
+  const backupPath = path.join(opts.backupDir, backupName);
+
+  await atomicWrite(backupPath, source.raw, 0o600);
+  await atomicWrite(`${backupPath}.sha256`, `${source.sha256}  ${backupName}\n`, 0o600);
+  await pruneOldBackups(opts.backupDir, opts.keep);
+
+  if (opts.migrateTo) {
+    let existingTarget = null;
+    try {
+      existingTarget = await readAndValidateArticles(opts.migrateTo);
+    } catch (err) {
+      if (err?.code !== "ENOENT") throw err;
+    }
+
+    if (existingTarget && !opts.force && existingTarget.parsed.length > source.parsed.length) {
+      throw new Error(
+        `Refusing to overwrite ${opts.migrateTo} (${existingTarget.parsed.length} records) with smaller source ${sourcePath} (${source.parsed.length} records). Pass --force to override.`,
+      );
+    }
+
+    await fs.mkdir(path.dirname(opts.migrateTo), { recursive: true, mode: 0o750 });
+    await atomicWrite(opts.migrateTo, source.raw, 0o640);
+    const verified = await readAndValidateArticles(opts.migrateTo);
+    if (verified.sha256 !== source.sha256) {
+      throw new Error("Migration SHA-256 verification failed.");
+    }
+    console.log(
+      JSON.stringify({
+        ok: true,
+        action: "backup_and_migrate",
+        source: sourcePath,
+        backupPath,
+        migratedTo: opts.migrateTo,
+        records: verified.parsed.length,
+        sha256: verified.sha256,
+      }),
+    );
+    return;
+  }
+
+  console.log(
+    JSON.stringify({
+      ok: true,
+      action: "backup",
+      source: sourcePath,
+      backupPath,
+      records: source.parsed.length,
+      sha256: source.sha256,
+    }),
+  );
+}
+
+main().catch((err) => {
+  console.error(`[backup-articles] ERROR: ${err.message}`);
+  process.exit(1);
+});

@@ -1,0 +1,560 @@
+/* ==========================================================================
+   Świadek Dziejów — Powłoka archiwalna dla aplikacji „Historia Technologii”
+   Zasób statyczny wstrzykiwany bezinwazyjnie przez Nginx sub_filter
+   Paleta: tło #0a0908 · złoty akcent #d4a054 · kremowy tekst #f3ede2
+   ========================================================================== */
+
+:root {
+  --sd-bg: #0a0908;
+  --sd-bg-glass: rgba(10, 9, 8, 0.92);
+  --sd-bg-panel: #0f0d0b;
+  --sd-gold: #d4a054;
+  --sd-gold-bright: #e5b76e;
+  --sd-gold-border: rgba(212, 160, 84, 0.32);
+  --sd-gold-subtle: rgba(212, 160, 84, 0.12);
+  --sd-cream: #f3ede2;
+  --sd-cream-muted: rgba(243, 237, 226, 0.74);
+  --sd-cream-dim: rgba(243, 237, 226, 0.52);
+  --sd-topbar-h: 52px;
+}
+
+html {
+  overflow-x: clip;
+}
+
+/* Zachowanie widoczności niestandardowego kursora ponad paskiem powłoki na desktopie */
+.custom-cursor-dot {
+  z-index: 100060 !important;
+}
+
+.custom-cursor-ring {
+  z-index: 100059 !important;
+}
+
+/* Offset kotwic epok i przypiętej osi czasu względem stałego paska górnego */
+[data-epoch] {
+  scroll-margin-top: var(--sd-topbar-h, 52px);
+}
+
+@media (min-width: 769px) {
+  .h-timeline__header {
+    top: calc(var(--sd-topbar-h, 52px) + 1.5rem) !important;
+  }
+
+  /* Powiększenie pola kliknięcia/dotyku bocznej nawigacji epok na desktopie (>= 32px) */
+  .side-nav__item {
+    min-height: 32px !important;
+    padding: 7px 4px 7px 14px !important;
+    cursor: pointer !important;
+  }
+
+  .side-nav__item:focus-visible {
+    outline: 2px solid var(--sd-gold);
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
+}
+
+/* Spolszczony wskaźnik przewijania w sekcji Hero */
+.hero-scroll-hint[data-sd-translated="1"] {
+  writing-mode: horizontal-tb !important;
+  letter-spacing: 0.24em !important;
+  color: var(--sd-gold) !important;
+  font-size: 0.68rem !important;
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   Górny pasek nawigacyjny (<header class="sd-tech-topbar">)
+   ========================================================================== */
+
+#sd-tech-shell-root {
+  position: relative;
+  z-index: 100020;
+  max-width: 100vw;
+}
+
+.sd-tech-topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 100020;
+  width: 100%;
+  max-width: 100vw;
+  height: var(--sd-topbar-h);
+  background: var(--sd-bg-glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--sd-gold-border);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+  color: var(--sd-cream);
+  font-family: var(--font-sans, "DM Sans", system-ui, -apple-system, sans-serif);
+  cursor: auto;
+}
+
+.sd-tech-topbar *,
+.sd-tech-topbar *::before,
+.sd-tech-topbar *::after {
+  box-sizing: border-box;
+}
+
+.sd-tech-topbar a,
+.sd-tech-topbar button {
+  cursor: pointer;
+}
+
+.sd-tech-topbar a:focus-visible,
+.sd-tech-topbar button:focus-visible {
+  outline: 2px solid var(--sd-gold);
+  outline-offset: 2px;
+}
+
+.sd-tech-topbar__inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  width: 100%;
+  max-width: 1480px;
+  height: 100%;
+  margin: 0 auto;
+  padding: 0 1.25rem;
+}
+
+/* Link powrotny: ← Świadek Dziejów */
+.sd-brand-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 36px;
+  padding: 0.3rem 0.65rem;
+  border: 1px solid var(--sd-gold-border);
+  border-radius: 4px;
+  background: rgba(212, 160, 84, 0.07);
+  color: var(--sd-cream);
+  text-decoration: none;
+  font-family: var(--font-serif, "Playfair Display", Georgia, serif);
+  font-size: 0.88rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+.sd-brand-back__arrow {
+  color: var(--sd-gold);
+  font-family: var(--font-mono, monospace);
+  font-size: 0.85rem;
+  line-height: 1;
+}
+
+.sd-brand-back:hover {
+  background: rgba(212, 160, 84, 0.16);
+  border-color: var(--sd-gold);
+  color: #ffffff;
+}
+
+/* Nawigacja ekosystemu na szerokim desktopie */
+.sd-nav-desktop {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.2rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.sd-nav-desktop__link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 0.25rem 0.58rem;
+  border-radius: 4px;
+  color: var(--sd-cream-muted);
+  text-decoration: none;
+  font-size: 0.76rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  transition: color 0.2s ease, background-color 0.2s ease;
+}
+
+.sd-nav-desktop__link:hover {
+  color: var(--sd-cream);
+  background: rgba(243, 237, 226, 0.07);
+}
+
+.sd-nav-desktop__link--yt {
+  margin-left: 0.25rem;
+  border: 1px solid var(--sd-gold-border);
+  background: var(--sd-gold-subtle);
+  color: var(--sd-gold-bright);
+  font-family: var(--font-mono, monospace);
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.sd-nav-desktop__link--yt:hover {
+  background: rgba(212, 160, 84, 0.24);
+  color: var(--sd-cream);
+}
+
+/* Kontrolki mobilne / tabletowe (przełącznik epok + przycisk menu) */
+.sd-mobile-controls {
+  display: none;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  flex: 1;
+  justify-content: flex-end;
+}
+
+.sd-epoch-trigger {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  min-height: 38px;
+  min-width: 0;
+  max-width: 175px;
+  padding: 0.3rem 0.55rem;
+  border: 1px solid var(--sd-gold-border);
+  border-radius: 4px;
+  background: var(--sd-bg-panel);
+  color: var(--sd-cream);
+  font-family: var(--font-mono, "Space Mono", monospace);
+  font-size: 0.66rem;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.sd-epoch-trigger:hover,
+.sd-epoch-trigger[aria-expanded="true"] {
+  border-color: var(--sd-gold);
+  background: rgba(212, 160, 84, 0.14);
+}
+
+.sd-epoch-trigger__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.sd-epoch-trigger__caret {
+  color: var(--sd-gold);
+  flex-shrink: 0;
+  font-size: 0.7rem;
+  transition: transform 0.2s ease;
+}
+
+.sd-epoch-trigger[aria-expanded="true"] .sd-epoch-trigger__caret {
+  transform: rotate(180deg);
+}
+
+.sd-menu-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 38px;
+  min-width: 42px;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid rgba(243, 237, 226, 0.22);
+  border-radius: 4px;
+  background: var(--sd-bg-panel);
+  color: var(--sd-cream);
+  font-family: var(--font-mono, "Space Mono", monospace);
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  flex-shrink: 0;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.sd-menu-toggle:hover,
+.sd-menu-toggle[aria-expanded="true"] {
+  border-color: var(--sd-gold);
+  color: var(--sd-gold-bright);
+  background: rgba(212, 160, 84, 0.12);
+}
+
+/* Rozwijane panele pod paskiem (selektor 10 epok + menu ekosystemu) */
+.sd-dropdown-panel {
+  position: fixed;
+  top: var(--sd-topbar-h);
+  left: 0;
+  right: 0;
+  z-index: 100019;
+  max-width: 100vw;
+  max-height: calc(100vh - var(--sd-topbar-h) - 12px);
+  max-height: calc(100dvh - var(--sd-topbar-h) - 12px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: #0a0908;
+  border-bottom: 1px solid var(--sd-gold);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.82);
+  padding: 0.75rem 1rem 1rem;
+}
+
+.sd-dropdown-panel[hidden] {
+  display: none !important;
+}
+
+.sd-dropdown-panel__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 0.55rem;
+  margin-bottom: 0.55rem;
+  border-bottom: 1px solid rgba(243, 237, 226, 0.1);
+  font-family: var(--font-mono, "Space Mono", monospace);
+  font-size: 0.62rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--sd-gold);
+}
+
+.sd-epoch-list {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.35rem;
+}
+
+.sd-epoch-option {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+  min-height: 42px;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid rgba(243, 237, 226, 0.1);
+  border-radius: 4px;
+  background: rgba(243, 237, 226, 0.02);
+  color: var(--sd-cream);
+  text-align: left;
+  font-family: var(--font-sans, system-ui, sans-serif);
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.sd-epoch-option:hover {
+  background: rgba(212, 160, 84, 0.12);
+  border-color: var(--sd-gold-border);
+}
+
+.sd-epoch-option.is-active {
+  background: rgba(212, 160, 84, 0.18);
+  border-color: var(--sd-gold);
+}
+
+.sd-epoch-option__num {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--sd-gold);
+  flex-shrink: 0;
+  width: 1.8rem;
+}
+
+.sd-epoch-option__meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.sd-epoch-option__title {
+  font-family: var(--font-serif, Georgia, serif);
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--sd-cream);
+  line-height: 1.2;
+}
+
+.sd-epoch-option__range {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.6rem;
+  color: var(--sd-cream-dim);
+  margin-top: 0.12rem;
+}
+
+.sd-mobile-menu__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sd-mobile-menu__link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 42px;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid rgba(243, 237, 226, 0.1);
+  border-radius: 4px;
+  background: rgba(243, 237, 226, 0.02);
+  color: var(--sd-cream);
+  text-decoration: none;
+  font-size: 0.86rem;
+  font-weight: 500;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.sd-mobile-menu__link:hover {
+  background: rgba(212, 160, 84, 0.13);
+  border-color: var(--sd-gold-border);
+}
+
+.sd-mobile-menu__link--yt {
+  border-color: var(--sd-gold-border);
+  background: var(--sd-gold-subtle);
+  color: var(--sd-gold-bright);
+}
+
+.sd-mobile-menu__arrow {
+  color: var(--sd-gold);
+  font-family: var(--font-mono, monospace);
+  font-size: 0.78rem;
+}
+
+/* ==========================================================================
+   Przypisy źródłowe i noty merytoryczne (Przypis redakcji Świadka Dziejów)
+   ========================================================================== */
+
+.sd-editorial-note {
+  margin-top: 0.95rem;
+  max-width: 580px;
+  padding: 0.85rem 1rem;
+  background: linear-gradient(135deg, rgba(212, 160, 84, 0.09) 0%, rgba(10, 9, 8, 0.92) 100%);
+  border: 1px solid var(--sd-gold-border);
+  border-left: 3px solid var(--sd-gold);
+  border-radius: 0 4px 4px 0;
+  color: var(--sd-cream);
+}
+
+.sd-editorial-note--epoch {
+  max-width: 780px;
+  margin-top: -5rem;
+  margin-bottom: 5rem;
+}
+
+.sd-editorial-note__header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 0.4rem;
+  font-family: var(--font-mono, "Space Mono", monospace);
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--sd-gold);
+}
+
+.sd-editorial-note__body {
+  font-family: var(--font-sans, "DM Sans", system-ui, sans-serif);
+  font-size: 0.82rem;
+  line-height: 1.65;
+  color: var(--sd-cream);
+  margin: 0;
+}
+
+.sd-editorial-note__sources {
+  margin-top: 0.45rem;
+  font-family: var(--font-mono, "Space Mono", monospace);
+  font-size: 0.64rem;
+  line-height: 1.5;
+  color: var(--sd-cream-muted);
+}
+
+/* ==========================================================================
+   Responsywność (Tablet <= 1180px oraz Mobile <= 768px / 390x844)
+   ========================================================================== */
+
+@media (max-width: 1180px) {
+  .sd-nav-desktop {
+    display: none;
+  }
+
+  .sd-mobile-controls {
+    display: flex;
+  }
+}
+
+@media (max-width: 768px) {
+  :root {
+    --sd-topbar-h: 50px;
+  }
+
+  .sd-tech-topbar__inner {
+    padding: 0 0.6rem;
+    gap: 0.35rem;
+  }
+
+  .sd-brand-back {
+    min-height: 38px;
+    padding: 0.25rem 0.5rem;
+    font-size: 0.78rem;
+    gap: 0.3rem;
+  }
+
+  /* Na mobile natywny .side-nav jest ukryty — włączamy selektor 10 epok */
+  .sd-epoch-trigger {
+    display: inline-flex;
+    flex: 1 1 auto;
+    max-width: 162px;
+  }
+
+  .sd-menu-toggle {
+    padding: 0.25rem 0.5rem;
+    font-size: 0.62rem;
+  }
+
+  .sd-editorial-note {
+    padding: 0.75rem 0.85rem;
+  }
+
+  .sd-editorial-note__body {
+    font-size: 0.78rem;
+  }
+
+  .sd-editorial-note--epoch {
+    margin-top: -2.2rem;
+    margin-bottom: 3rem;
+  }
+}
+
+/* ==========================================================================
+   Dostępność: wsparcie prefers-reduced-motion: reduce
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+
+  .sd-tech-topbar *,
+  .sd-dropdown-panel,
+  .hero-scroll-hint,
+  .side-nav__item,
+  .side-nav__label,
+  .side-nav__line,
+  .invention-card,
+  .invention-card__body,
+  .invention-card__toggle,
+  .epoch__intro-bg img,
+  .full-bleed img {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -2,7 +2,6 @@
   "use strict";
   var button = document.getElementById("printWorkshop");
   if (!button) return;
-  button.hidden = false;
   button.addEventListener("click", function () { window.print(); });
 
   var closedDetails = [];
