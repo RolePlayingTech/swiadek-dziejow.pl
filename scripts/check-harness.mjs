@@ -90,8 +90,8 @@ async function main() {
     }
   }
 
-  const allTracked = execFileSync("git", ["ls-files"], { cwd: ROOT, encoding: "utf8" })
-    .split("\n")
+  const allTracked = execFileSync("git", ["ls-files", "-z"], { cwd: ROOT, encoding: "utf8" })
+    .split("\0")
     .filter(Boolean);
 
   for (const rel of allTracked) {

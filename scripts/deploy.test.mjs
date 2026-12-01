@@ -252,10 +252,10 @@ exit 0
     try {
       const prevSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: sb.prodDir, encoding: "utf8" }).trim();
 
-      // Construct synthetic leaked token pattern dynamically so check-harness doesn't flag this test file
+      // Construct synthetic leaked token pattern inside a non-ASCII Polish filename (tests git ls-files -z)
       const syntheticLeak = "AQ." + "Z".repeat(36);
-      await fs.writeFile(path.join(sb.authorDir, "AGENTS.md"), `# Bad commit\nLEAK=${syntheticLeak}\n`);
-      execFileSync("git", ["add", "AGENTS.md"], { cwd: sb.authorDir });
+      await fs.writeFile(path.join(sb.authorDir, "notatka-żółć.md"), `# Bad commit\nLEAK=${syntheticLeak}\n`);
+      execFileSync("git", ["add", "notatka-żółć.md"], { cwd: sb.authorDir });
       execFileSync("git", ["commit", "-m", "Accidental credential commit"], { cwd: sb.authorDir });
       execFileSync("git", ["push", "origin", "main"], { cwd: sb.authorDir, stdio: "ignore" });
 
