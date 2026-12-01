@@ -147,7 +147,8 @@ async function serveStatic(req, res) {
 
 const server = http.createServer((req, res) => {
   const url = req.url || "/";
-  if (url === "/artykuly-historyczne" || url.startsWith("/artykuly-historyczne/") || url.startsWith("/api/mumro")) {
+  const pathname = url.split("?", 1)[0];
+  if (pathname === "/artykuly-historyczne" || pathname.startsWith("/artykuly-historyczne/") || pathname.startsWith("/api/mumro")) {
     proxyToCms(req, res);
     return;
   }

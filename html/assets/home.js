@@ -144,13 +144,6 @@
     var grid = document.getElementById("articlesGrid");
     if (!grid) return;
     grid.textContent = "";
-    if (!items.length) {
-      var empty = document.createElement("div");
-      empty.className = "articles-empty";
-      empty.textContent = "Nie ma jeszcze opublikowanych artykułów. Zajrzyj wkrótce.";
-      grid.appendChild(empty);
-      return;
-    }
     items.slice(0, 3).forEach(function (item) {
       var card = document.createElement("a");
       card.className = "article-card";
@@ -180,19 +173,24 @@
     });
   }
   function initArticles() {
-    if (!document.getElementById("articlesGrid")) return;
-    fetch("/artykuly-historyczne/feed.json", { headers: { Accept: "application/json" } })
-      .then(function (r) {
-        if (!r.ok) throw new Error("Article feed unavailable");
-        return r.json();
-      })
-      .then(function (data) {
-        if (!Array.isArray(data.items)) throw new Error("Invalid article feed");
-        renderArticles(data.items);
-      })
-      .catch(function () {
-        // Keep the useful HTML link when the feed cannot be loaded.
-      });
+    var grid = document.getElementById("articlesGrid");
+    if (!grid || !("IntersectionObserver" in window)) return;
+    var observer = new IntersectionObserver(function (entries) {
+      if (!entries.some(function (entry) { return entry.isIntersecting; })) return;
+      observer.disconnect();
+      fetch("/artykuly-historyczne/feed.json", { headers: { Accept: "application/json" } })
+        .then(function (response) {
+          if (!response.ok) throw new Error("Article feed unavailable");
+          return response.json();
+        })
+        .then(function (data) {
+          if (Array.isArray(data.items) && data.items.length) renderArticles(data.items);
+        })
+        .catch(function () {
+          // Keep the server-rendered selection if the feed is unavailable.
+        });
+    }, { rootMargin: "600px 0px" });
+    observer.observe(grid);
   }
 
   function initYear() {

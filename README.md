@@ -7,6 +7,10 @@ i edukację: interaktywna Historia Polski, artykuły, filmy i warsztat czytania 
 - YouTube: https://www.youtube.com/@swiadek_dziejow
 - Autor i materiały: https://swiadek-dziejow.pl/o-projekcie
 
+## SEO i wydajność
+
+[Audyt techniczny i wyniki pomiarów](docs/audyt-seo.md) · [Otwarte zadania](https://github.com/RolePlayingTech/swiadek-dziejow.pl/issues) · [Mapa witryny](https://swiadek-dziejow.pl/sitemap.xml)
+
 ## Uruchomienie lokalne
 
 Wymagany Node.js 20 lub nowszy. Serwery korzystają z modułów wbudowanych, bez
@@ -37,7 +41,8 @@ aby nie zmieniać właściwych danych. Konfigurację integracji opisuje
 | `html/assets/` | Style, skrypty i ilustracje |
 | `html/historia-polski/` | Statyczny eksport aplikacji Next.js |
 | `articles-cms/` | Serwer artykułów oraz integracja z Mumro |
-| `docs/` | Analiza projektu i przygotowanie zgłoszenia stypendialnego |
+| `deploy/nginx/` | Konfiguracja domeny, przekierowań, cache i proxy |
+| `docs/` | Audyt SEO, źródła i dokumentacja projektu |
 
 Stronę główną i podstrony edytuje się bez etapu budowania. Repozytorium zawiera
 gotowy eksport Historii Polski; pierwotne komponenty i konfiguracja tej aplikacji
@@ -52,8 +57,21 @@ na YouTube. Pochodzenie użytych miniatur opisuje
 [dokumentacja materiałów](docs/materialy-wideo.md).
 
 Po zmianie CSS lub JS zaktualizuj parametr wersji `?v=` w odwołaniach HTML.
-Na serwerze produkcyjnym zasoby statyczne są przechowywane w cache przeglądarki.
-Po zmianie serwera CMS należy ponownie uruchomić usługę artykułów.
+Nowe wersje grafik i fontów nazwij osobno, aby przeglądarki pobrały zmienione pliki.
+Ilustracje w treści są podawane w WebP, a obrazy do podglądów udostępnień w JPG.
+
+## Wdrożenie
+
+Nginx czyta pliki publiczne z katalogu `html/` produkcyjnego checkoutu.
+Zmiany CMS wymagają restartu usługi `swiadek-dziejow-articles.service`. Dane
+z Mumro pozostają w katalogu danych CMS. Wdrażanie kodu jest wykonywane przez
+`git merge --ff-only origin/main`. Przy aktualizacji zachowaj lokalny plik artykułów.
+
+Konfigurację domeny przechowuje [plik Nginx](deploy/nginx/swiadek-dziejow.pl.conf).
+Przy zmianie konfiguracji wykonaj kopię aktywnego pliku, wgraj nową wersję do
+`/etc/nginx/sites-available/swiadek-dziejow.pl`, uruchom `sudo nginx -t`
+i po udanym teście odśwież konfigurację poleceniem `sudo systemctl reload nginx`.
+Sprawdź po wdrożeniu mapę witryny, działanie przekierowań i dowolny artykuł.
 
 ## Sprawdzenie
 
@@ -62,5 +80,5 @@ npm test
 ```
 
 Test uruchamia osobny CMS na wolnym porcie i używa danych tymczasowych. Sprawdza
-normalizację interpunkcji, publikowane kanały, ukrywanie szkiców i politykę CSP
-dla skryptu artykułów. Nie modyfikuje danych projektu.
+normalizację interpunkcji, kanały publikacji, przekierowania, mapę witryny, dane
+strukturalne, widoczność szkiców i politykę CSP dla skryptu artykułów.

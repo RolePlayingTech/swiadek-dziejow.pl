@@ -50,6 +50,29 @@ test("public copy, imports and the article script use consistent punctuation and
   assert.ok(scriptPolicy.includes(`'sha256-${hash}'`));
   assert.ok(!scriptPolicy.includes("'unsafe-inline'"));
 
+  const structured = [...html.matchAll(/<script type="application\/ld\+json">([^<]+)<\/script>/g)]
+    .map((entry) => JSON.parse(entry[1]));
+  const [article, breadcrumbs] = structured;
+  assert.equal(article["@type"], "Article");
+  assert.equal(article.datePublished, "2026-01-01T12:00:00.000Z");
+  assert.equal(breadcrumbs["@type"], "BreadcrumbList");
+  assert.equal(breadcrumbs.itemListElement.at(-1).item, article.mainEntityOfPage["@id"]);
+  assert.match(html, /<time datetime="2026-01-01T12:00:00.000Z">/);
+
+  for (const [alias, canonical] of [
+    ["/artykuly-historyczne/?utm_source=test", "/artykuly-historyczne?utm_source=test"],
+    ["/artykuly-historyczne/existing/", "/artykuly-historyczne/existing"],
+    ["/artykuly-historyczne/%65xisting", "/artykuly-historyczne/existing"],
+  ]) {
+    const redirect = await fetch(base + alias, { redirect: "manual" });
+    assert.equal(redirect.status, 301);
+    assert.equal(redirect.headers.get("location"), canonical);
+  }
+
+  const sitemap = await (await fetch(`${base}/artykuly-historyczne/sitemap.xml`)).text();
+  assert.match(sitemap, /<loc>[^<]+\/artykuly-historyczne<\/loc>\s*<\/url>/);
+  assert.match(sitemap, /<lastmod>2026-01-01T12:00:00.000Z<\/lastmod>/);
+
   const feed = await (await fetch(`${base}/artykuly-historyczne/feed.json`)).json();
   assert.equal(feed.items[0].title, "Historia - pamięć");
   assert.equal(feed.items[0].excerpt, "Opis - kontekst");
@@ -71,5 +94,10 @@ test("public copy, imports and the article script use consistent punctuation and
   assert.equal(imported.excerpt, "Opis - dalej");
   assert.equal(imported.content_html, "<p>Treść - ciąg dalszy</p>");
   assert.equal(imported.status, "draft");
-  assert.equal((await fetch(`${base}/artykuly-historyczne/nowy-tekst`)).status, 404);
+  const draft = await fetch(`${base}/artykuly-historyczne/nowy-tekst/`, { redirect: "manual" });
+  assert.equal(draft.status, 404);
+  const errorPage = await draft.text();
+  assert.match(errorPage, /<meta name="robots" content="noindex">/);
+  assert.doesNotMatch(errorPage, /rel="canonical"/);
+  assert.doesNotMatch(await (await fetch(`${base}/artykuly-historyczne/sitemap.xml`)).text(), /nowy-tekst/);
 });
