@@ -429,7 +429,7 @@ async function acquireFileLock(lockPath, timeoutMs = 10000) {
   const deadline = Date.now() + timeoutMs;
   while (true) {
     try {
-      const handle = await fs.open(lockPath, "wx", 0o600);
+      const handle = await fs.open(lockPath, "wx", 0o660);
       await handle.writeFile(`${process.pid}:${Date.now()}\n`, "utf8");
       await handle.close();
       return async () => {
@@ -454,8 +454,8 @@ async function acquireFileLock(lockPath, timeoutMs = 10000) {
   }
 }
 
-async function atomicWriteText(targetPath, content, mode = 0o640) {
-  await fs.mkdir(path.dirname(targetPath), { recursive: true, mode: 0o750 });
+async function atomicWriteText(targetPath, content, mode = 0o660) {
+  await fs.mkdir(path.dirname(targetPath), { recursive: true, mode: 0o770 });
   const tempFile = `${targetPath}.${process.pid}.${Date.now()}.${crypto.randomUUID()}.tmp`;
   let handle = null;
   try {
@@ -485,7 +485,7 @@ async function atomicWriteText(targetPath, content, mode = 0o640) {
 }
 
 async function ensureDataFile() {
-  await fs.mkdir(DATA_DIR, { recursive: true, mode: 0o750 });
+  await fs.mkdir(DATA_DIR, { recursive: true, mode: 0o770 });
   try {
     await fs.access(DATA_FILE);
   } catch (err) {
@@ -498,13 +498,13 @@ async function ensureDataFile() {
       try {
         const seedRaw = await fs.readFile(SEED_FILE, "utf8");
         JSON.parse(seedRaw);
-        await atomicWriteText(DATA_FILE, seedRaw, 0o640);
+        await atomicWriteText(DATA_FILE, seedRaw, 0o660);
         return;
       } catch {
         // Fall back to empty array if seed file is absent.
       }
     }
-    await atomicWriteText(DATA_FILE, "[]\n", 0o640);
+    await atomicWriteText(DATA_FILE, "[]\n", 0o660);
   }
 }
 
@@ -541,7 +541,7 @@ async function loadArticles({ bypassCache = false } = {}) {
 async function saveArticles(articles) {
   await ensureDataFile();
   const serialized = `${JSON.stringify(articles, null, 2)}\n`;
-  await atomicWriteText(DATA_FILE, serialized, 0o640);
+  await atomicWriteText(DATA_FILE, serialized, 0o660);
   const stat = await fs.stat(DATA_FILE);
   articlesCache = {
     file: DATA_FILE,
@@ -577,7 +577,7 @@ function createEmptyRollup() {
 }
 
 async function loadMetricsRollup({ bypassCache = false } = {}) {
-  await fs.mkdir(DATA_DIR, { recursive: true, mode: 0o750 });
+  await fs.mkdir(DATA_DIR, { recursive: true, mode: 0o770 });
   let stat = null;
   try {
     stat = await fs.stat(ROLLUP_FILE);
@@ -675,7 +675,7 @@ function incBoundedCounter(mapObj, key, maxKeys) {
 
 async function recordMetricsEvent(event) {
   return withMetricsWriteLock(async () => {
-    await fs.mkdir(DATA_DIR, { recursive: true, mode: 0o750 });
+    await fs.mkdir(DATA_DIR, { recursive: true, mode: 0o770 });
     const release = await acquireFileLock(ROLLUP_LOCK_FILE);
     try {
       const rollup = await loadMetricsRollup({ bypassCache: true });
@@ -738,7 +738,7 @@ async function recordMetricsEvent(event) {
 
       rollup.updated_at = nowIso;
       const serialized = `${JSON.stringify(rollup, null, 2)}\n`;
-      await atomicWriteText(ROLLUP_FILE, serialized, 0o640);
+      await atomicWriteText(ROLLUP_FILE, serialized, 0o660);
       const stat = await fs.stat(ROLLUP_FILE);
       rollupCache = { file: ROLLUP_FILE, mtimeMs: stat.mtimeMs, size: stat.size, data: rollup };
     } finally {
