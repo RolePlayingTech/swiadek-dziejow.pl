@@ -45,7 +45,6 @@
     var toggle = document.querySelector(".nav-toggle");
     var links = document.getElementById("navLinks");
     if (!toggle || !links) return;
-    document.documentElement.classList.add("js-nav");
     function closeMenu(restoreFocus) {
       links.classList.remove("open");
       toggle.setAttribute("aria-expanded", "false");
