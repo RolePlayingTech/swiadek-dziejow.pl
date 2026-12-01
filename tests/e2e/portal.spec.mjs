@@ -215,7 +215,9 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
       "/",
       "/o-projekcie",
       "/warsztat-historyczny",
+      "/nie-ma-takiej-strony-404",
       "/artykuly-historyczne",
+      "/artykuly-historyczne/nie-istnieje-404",
       "/artykuly-historyczne/pol-pot-i-kambodza",
       "/artykuly-historyczne/ii-eskadra-pacyfiku-bitwa-pod-cuszima-1904-1905",
       "/artykuly-historyczne/5-najbardziej-pechowych-miejsc-na-swiecie",
@@ -230,7 +232,7 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
       await page.addScriptTag({ content: AXE_SOURCE });
       const violations = await page.evaluate(async () => {
         const res = await window.axe.run(document, {
-          runOnly: { type: "tag", values: ["wcag2a", "wcag2aa"] },
+          runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] },
         });
         return res.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length }));
       });
@@ -238,5 +240,164 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
     }
 
     await ctx.close();
+  });
+
+  test("Mumro conversion beacons, first-party rollup, session UTMs, Atlas host isolation & 404 zero-analytics", async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await ctx.newPage();
+
+    const mumroGifUrls = [];
+    const rollupPayloads = [];
+
+    await page.route("https://app.mumro.io/api/website-analytics/script.js*", (route) =>
+      route.fulfill({ status: 200, contentType: "application/javascript", body: "/* stubbed external mumro tag */" }),
+    );
+    await page.route("https://app.mumro.io/api/website-analytics/collect.gif*", (route) => {
+      mumroGifUrls.push(new URL(route.request().url()));
+      return route.fulfill({ status: 204, body: "" });
+    });
+    await page.route("https://i.ytimg.com/**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><rect width="100%" height="100%" fill="#14100a"/></svg>',
+      }),
+    );
+    await page.route("https://www.youtube-nocookie.com/embed/**", (route) =>
+      route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>YT Embed</title>" }),
+    );
+    await page.route("**/api/mumro/article-metrics", async (route) => {
+      if (route.request().method() === "POST") {
+        rollupPayloads.push(route.request().postDataJSON());
+      }
+      await route.continue();
+    });
+
+    await page.addInitScript(() => {
+      window.__SWIADEK_E2E_ANALYTICS_TEST__ = true;
+      window.__SWIADEK_READ_DWELL_MS__ = 180;
+    });
+
+    // 1) Cuszima article with YouTube campaign UTMs: initial rollup pageview, facade play & 80% read completion
+    await page.goto(
+      "/artykuly-historyczne/ii-eskadra-pacyfiku-bitwa-pod-cuszima-1904-1905?utm_source=youtube&utm_medium=video_desc&utm_campaign=Bd5HwWzBNY0",
+    );
+    await expect
+      .poll(() =>
+        rollupPayloads.some(
+          (p) =>
+            p.event_type === "pageview" &&
+            p.slug === "ii-eskadra-pacyfiku-bitwa-pod-cuszima-1904-1905" &&
+            p.utm_source === "youtube" &&
+            p.utm_campaign === "Bd5HwWzBNY0",
+        ),
+      )
+      .toBe(true);
+    // No duplicate initial Mumro pageview when script.js tag is present
+    expect(mumroGifUrls.filter((u) => !u.searchParams.get("et"))).toHaveLength(0);
+
+    // Click embedded YouTube facade -> video_embed_play_intent
+    await page.locator('.yt-frame[data-yt="Bd5HwWzBNY0"]').click();
+    await expect
+      .poll(() =>
+        mumroGifUrls.some(
+          (u) =>
+            u.searchParams.get("p") === "wa_DRu7oiXMoXiW117JsnANN4fb" &&
+            u.searchParams.get("et") === "conversion" &&
+            u.searchParams.get("goal") === "video_embed_play_intent" &&
+            u.searchParams.get("us") === "youtube" &&
+            u.searchParams.get("uc") === "Bd5HwWzBNY0" &&
+            (u.searchParams.get("ut") || "").includes("vid:Bd5HwWzBNY0"),
+        ),
+      )
+      .toBe(true);
+
+    // Scroll deep into article -> article_read_complete
+    await page.evaluate(() => {
+      const bodyEl = document.querySelector(".article-body");
+      window.scrollTo({ top: bodyEl.offsetTop + bodyEl.offsetHeight, behavior: "instant" });
+      window.dispatchEvent(new Event("scroll"));
+    });
+    await expect
+      .poll(() =>
+        mumroGifUrls.some(
+          (u) =>
+            u.searchParams.get("et") === "conversion" &&
+            u.searchParams.get("goal") === "article_read_complete" &&
+            (u.searchParams.get("ut") || "").includes("ii-eskadra-pacyfiku-bitwa-pod-cuszima-1904-1905"),
+        ),
+      )
+      .toBe(true);
+
+    // 2) Navigate in same session (without UTM params) to Pechowe miejsca -> UTMs persist across session!
+    await page.goto("/artykuly-historyczne/5-najbardziej-pechowych-miejsc-na-swiecie");
+    await page.locator('.yt-frame[data-yt="YEE7k9hQVOI"]').click();
+    await expect
+      .poll(() =>
+        mumroGifUrls.some(
+          (u) =>
+            u.searchParams.get("goal") === "video_embed_play_intent" &&
+            u.searchParams.get("us") === "youtube" &&
+            (u.searchParams.get("ut") || "").includes("vid:YEE7k9hQVOI"),
+        ),
+      )
+      .toBe(true);
+
+    // 3) Outbound YouTube click on homepage + zero leaked secrets in HTML
+    await page.goto("/");
+    const homeHtml = await page.content();
+    expect(homeHtml).not.toMatch(/MUMRO_CMS_SECRET|AIza[0-9A-Za-z_-]{30,}|EAAC[0-9A-Za-z]{30,}/);
+    await page.evaluate(() => {
+      const card = document.querySelector('a[data-sd-video="YEE7k9hQVOI"]');
+      card.addEventListener("click", (e) => e.preventDefault(), { once: true });
+      card.click();
+    });
+    await expect
+      .poll(() =>
+        rollupPayloads.some(
+          (p) => p.goal === "outbound_youtube_click" && p.video_id === "YEE7k9hQVOI" && p.placement === "home_films",
+        ),
+      )
+      .toBe(true);
+
+    // 4) 404 pages load zero analytics scripts and send zero beacons
+    const countBefore404 = mumroGifUrls.length + rollupPayloads.length;
+    await page.goto("/nie-ma-takiej-strony-404");
+    await expect(page.locator('script[src*="website-analytics"], script[src*="sd-analytics"]')).toHaveCount(0);
+    await page.goto("/artykuly-historyczne/nie-istnieje-404");
+    await expect(page.locator('script[src*="website-analytics"], script[src*="sd-analytics"]')).toHaveCount(0);
+    expect(mumroGifUrls.length + rollupPayloads.length).toBe(countBefore404);
+
+    await ctx.close();
+
+    // 5) Atlas host isolation: never spoofs swiadek-dziejow.pl into wa_DRu7oiXMoXiW117JsnANN4fb
+    const atlasCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const atlasPage = await atlasCtx.newPage();
+    const atlasGifUrls = [];
+    const atlasRollups = [];
+    await atlasPage.route("https://app.mumro.io/api/website-analytics/script.js*", (route) =>
+      route.fulfill({ status: 200, contentType: "application/javascript", body: "" }),
+    );
+    await atlasPage.route("https://app.mumro.io/api/website-analytics/collect.gif*", (route) => {
+      atlasGifUrls.push(route.request().url());
+      return route.fulfill({ status: 204, body: "" });
+    });
+    await atlasPage.route("**/api/mumro/article-metrics", async (route) => {
+      if (route.request().method() === "POST") atlasRollups.push(route.request().postDataJSON());
+      await route.continue();
+    });
+    await atlasPage.addInitScript(() => {
+      window.__SWIADEK_E2E_ANALYTICS_TEST__ = true;
+      window.__SWIADEK_ANALYTICS_HOST__ = "atlas.swiadek-dziejow.pl";
+    });
+    await atlasPage.goto("/o-projekcie");
+    await atlasPage.evaluate(() => window.sdTrack("atlas_explore_engage", { placement: "globe_pin" }));
+    await expect
+      .poll(() =>
+        atlasRollups.some((p) => p.host === "atlas.swiadek-dziejow.pl" && p.goal === "atlas_explore_engage"),
+      )
+      .toBe(true);
+    expect(atlasGifUrls).toEqual([]);
+    await atlasCtx.close();
   });
 });
