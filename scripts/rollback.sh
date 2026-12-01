@@ -132,6 +132,12 @@ if [[ -n "$RESTORE_NGINX" ]]; then
   fi
   run_priv "$NGINX_CMD" -t
   run_priv "$SYSTEMCTL_CMD" reload nginx
+  if [[ -f /var/www/swiadek-milionerzy-1923/.next/standalone/server.js || "${DEPLOY_RESTART_SATELLITES:-0}" -eq 1 ]]; then
+    run_priv "$SYSTEMCTL_CMD" restart swiadek-milionerzy-1923.service || true
+  fi
+  if [[ -f /var/www/swiadek-wielki-trebusz/.next/standalone/server.js || "${DEPLOY_RESTART_SATELLITES:-0}" -eq 1 ]]; then
+    run_priv "$SYSTEMCTL_CMD" restart swiadek-wielki-trebusz.service || true
+  fi
 fi
 
 run_priv "$SYSTEMCTL_CMD" restart swiadek-dziejow-articles.service

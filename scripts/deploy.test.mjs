@@ -226,7 +226,7 @@ exit 0
       execFileSync("git", ["push", "origin", "main"], { cwd: sb.authorDir, stdio: "ignore" });
       const targetSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: sb.authorDir, encoding: "utf8" }).trim();
 
-      const res = runDeploy(sb.prodDir, sb.baseEnv, ["--with-system"]);
+      const res = runDeploy(sb.prodDir, { ...sb.baseEnv, DEPLOY_RESTART_SATELLITES: "1" }, ["--with-system"]);
       assert.equal(res.status, 0, `Expected exit 0, stderr: ${res.stderr}`);
 
       const deployedSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: sb.prodDir, encoding: "utf8" }).trim();
@@ -242,6 +242,17 @@ exit 0
 
       const backups = (await fs.readdir(sb.cmsBackupDir)).filter((f) => f.endsWith(".json"));
       assert.ok(backups.length >= 1, "Expected verified pre-deploy CMS backup");
+
+      // Verify bidirectional group-write permissions (2770 dirs, 0660 files) and satellite restarts
+      const cmsDirMode = (await fs.stat(sb.cmsDir)).mode & 0o7777;
+      const backupDirMode = (await fs.stat(sb.cmsBackupDir)).mode & 0o7777;
+      const articlesMode = (await fs.stat(sb.liveArticlesPath)).mode & 0o777;
+      assert.equal(cmsDirMode, 0o2770, `Expected 0o2770 on CMS dir, got ${cmsDirMode.toString(8)}`);
+      assert.equal(backupDirMode, 0o2770, `Expected 0o2770 on backup dir, got ${backupDirMode.toString(8)}`);
+      assert.equal(articlesMode, 0o660, `Expected 0o660 on articles.json, got ${articlesMode.toString(8)}`);
+
+      const actionsLog = await fs.readFile(sb.logFile, "utf8");
+      assert.match(actionsLog, /systemctl restart swiadek-milionerzy-1923\.service/);
     } finally {
       await sb.cleanup();
     }

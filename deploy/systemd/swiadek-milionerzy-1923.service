@@ -13,6 +13,7 @@ Environment=HOSTNAME=127.0.0.1
 Environment=NEXT_TELEMETRY_DISABLED=1
 Environment=LEDGER_DATA_DIR=/var/www/swiadek-milionerzy-1923/persistent-data
 EnvironmentFile=/etc/swiadek-milionerzy-1923.env
+UMask=0007
 NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
@@ -23,7 +24,7 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
-ReadWritePaths=/var/www/swiadek-milionerzy-1923/persistent-data /var/www/swiadek-milionerzy-1923/.next
+ReadWritePaths=/var/www/swiadek-milionerzy-1923/persistent-data
 MemoryMax=512M
 ExecStart=/usr/bin/node /var/www/swiadek-milionerzy-1923/.next/standalone/server.js
 Restart=always

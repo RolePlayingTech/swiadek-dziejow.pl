@@ -173,7 +173,7 @@ cat > "${STATUS_FILE}.tmp" <<EOF
 }
 EOF
 mv "${STATUS_FILE}.tmp" "$STATUS_FILE"
-chmod 0640 "$STATUS_FILE"
+chmod 0660 "$STATUS_FILE"
 if getent group admin >/dev/null 2>&1; then
   chgrp admin "$STATUS_FILE" 2>/dev/null || true
 fi

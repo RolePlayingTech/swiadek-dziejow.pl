@@ -223,16 +223,23 @@ if [[ "$WITH_SYSTEM" -eq 1 ]]; then
       CMS_GROUP="swiadek-cms"
       getent group admin >/dev/null 2>&1 && CMS_GROUP="admin"
       run_priv chown -R "swiadek-cms:${CMS_GROUP}" "$CMS_DATA_DIR"
-      run_priv chmod 0750 "$CMS_DATA_DIR"
-      [[ -f "$CMS_DATA_FILE" ]] && run_priv chmod 0640 "$CMS_DATA_FILE"
-      [[ -d "$BACKUP_DIR" ]] && run_priv chmod 0700 "$BACKUP_DIR"
     fi
     if [[ -d /var/www/swiadek-milionerzy-1923/persistent-data ]] && id -u swiadek-milionerzy >/dev/null 2>&1; then
       MIL_GROUP="swiadek-milionerzy"
       getent group admin >/dev/null 2>&1 && MIL_GROUP="admin"
       run_priv chown -R "swiadek-milionerzy:${MIL_GROUP}" /var/www/swiadek-milionerzy-1923/persistent-data
-      run_priv chmod 0770 /var/www/swiadek-milionerzy-1923/persistent-data
+      run_priv find /var/www/swiadek-milionerzy-1923/persistent-data -type d -exec chmod 2770 {} +
+      run_priv find /var/www/swiadek-milionerzy-1923/persistent-data -type f -exec chmod 0660 {} +
     fi
+  fi
+
+  # Enforce setgid 2770 on CMS directories and 0660 on CMS JSON/checksum files so both
+  # dedicated swiadek-cms user and admin group (CLI backups, publishing, rollback) have full RW
+  # while world permissions remain 000.
+  if [[ -d "$CMS_DATA_DIR" ]]; then
+    run_priv mkdir -p "$BACKUP_DIR"
+    run_priv find "$CMS_DATA_DIR" -type d -exec chmod 2770 {} +
+    run_priv find "$CMS_DATA_DIR" -type f -exec chmod 0660 {} +
   fi
 
   if [[ -d "${REPO_DIR}/deploy/historia-technologii-shell" ]]; then
@@ -267,6 +274,8 @@ if [[ "$WITH_SYSTEM" -eq 1 ]]; then
     ( [[ ! -f "${SYSTEMD_DIR}/swiadek-backup.timer" ]] || run_priv "$SYSTEMCTL_CMD" enable --now swiadek-backup.timer ) &&
     ( [[ ! -f "${SYSTEMD_DIR}/swiadek-healthcheck.timer" ]] || run_priv "$SYSTEMCTL_CMD" enable --now swiadek-healthcheck.timer ) &&
     run_priv "$SYSTEMCTL_CMD" restart swiadek-dziejow-articles.service &&
+    ( [[ ! -f /var/www/swiadek-milionerzy-1923/.next/standalone/server.js && "${DEPLOY_RESTART_SATELLITES:-0}" -eq 0 ]] || run_priv "$SYSTEMCTL_CMD" restart swiadek-milionerzy-1923.service ) &&
+    ( [[ ! -f /var/www/swiadek-wielki-trebusz/.next/standalone/server.js && "${DEPLOY_RESTART_SATELLITES:-0}" -eq 0 ]] || run_priv "$SYSTEMCTL_CMD" restart swiadek-wielki-trebusz.service ) &&
     run_priv "$SYSTEMCTL_CMD" reload nginx
   ); then
     auto_rollback "systemd/nginx reload failed"
