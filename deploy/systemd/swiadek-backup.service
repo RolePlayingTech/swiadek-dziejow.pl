@@ -1,0 +1,13 @@
+[Unit]
+Description=Daily Verified & Encrypted 3-2-1 Backup for Swiadek Dziejow Persistent Data
+After=local-fs.target network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+EnvironmentFile=-/etc/swiadek-backup.env
+ExecStart=/usr/local/sbin/swiadek-backup.sh
+UMask=0077
+StandardOutput=journal
+StandardError=journal

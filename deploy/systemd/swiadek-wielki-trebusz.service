@@ -1,0 +1,35 @@
+[Unit]
+Description=Swiadek Dziejow - Wielki Trebusz 3D Next.js App
+After=network.target
+
+[Service]
+Type=simple
+User=swiadek-trebusz
+Group=swiadek-trebusz
+WorkingDirectory=/var/www/swiadek-wielki-trebusz/.next/standalone
+Environment=NODE_ENV=production
+Environment=PORT=3007
+Environment=HOSTNAME=127.0.0.1
+Environment=NEXT_TELEMETRY_DISABLED=1
+Environment=PERSISTENT_DATA_DIR=/var/lib/swiadek-wielki-trebusz
+EnvironmentFile=/etc/swiadek-wielki-trebusz.env
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/swiadek-wielki-trebusz
+MemoryMax=512M
+ExecStart=/usr/bin/node /var/www/swiadek-wielki-trebusz/.next/standalone/server.js
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

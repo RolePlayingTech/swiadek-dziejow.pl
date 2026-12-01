@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
-# One-command rollback for swiadek-dziejow.pl
+# One-command rollback for swiadek-dziejow.pl (invoked directly by operators or
+# automatically by scripts/deploy.sh on validation/smoke failure).
+#
 # Usage:
-#   ./scripts/rollback.sh [TARGET_SHA] [--restore-articles BACKUP_JSON] [--restore-nginx STAMP]
+#   ./scripts/rollback.sh [TARGET_SHA] [--restore-articles BACKUP_JSON] [--restore-nginx STAMP] [--base-url URL] [--skip-smoke]
+#
+# Note: Live CMS data (/var/lib/swiadek-dziejow-articles/articles.json) is NEVER touched
+# unless --restore-articles is explicitly passed by an operator.
 
 set -euo pipefail
 
@@ -9,53 +14,135 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MANIFEST="${REPO_DIR}/html/deploy-manifest.json"
 CMS_DATA_FILE="${ARTICLES_DATA_DIR:-/var/lib/swiadek-dziejow-articles}/articles.json"
 BASE_URL="${SMOKE_BASE_URL:-https://swiadek-dziejow.pl}"
+
+SUDO_CMD="${DEPLOY_SUDO_CMD-sudo}"
+SYSTEMCTL_CMD="${DEPLOY_SYSTEMCTL_CMD:-systemctl}"
+NGINX_CMD="${DEPLOY_NGINX_CMD:-nginx}"
+NGINX_SITES_DIR="${DEPLOY_NGINX_SITES_DIR:-/etc/nginx/sites-available}"
+NGINX_SNIPPETS_DIR="${DEPLOY_NGINX_SNIPPETS_DIR:-/etc/nginx/snippets}"
+NGINX_BACKUP_DIR="${DEPLOY_NGINX_BACKUP_DIR:-/var/backups/swiadek-nginx}"
+SYSTEMD_DIR="${DEPLOY_SYSTEMD_DIR:-/etc/systemd/system}"
+SBIN_DIR="${DEPLOY_SBIN_DIR:-/usr/local/sbin}"
+TECH_SHELL_DIR="${DEPLOY_TECH_SHELL_DIR:-/var/www/historia-technologii-shell}"
+
 TARGET_SHA=""
 RESTORE_ARTICLES=""
 RESTORE_NGINX=""
+SKIP_SMOKE=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --restore-articles) RESTORE_ARTICLES="$2"; shift 2 ;;
     --restore-nginx) RESTORE_NGINX="$2"; shift 2 ;;
     --base-url) BASE_URL="$2"; shift 2 ;;
-    -*) echo "Unknown option: $1" >&2; exit 2 ;;
+    --skip-smoke) SKIP_SMOKE=1; shift ;;
+    -*) echo "[rollback] Unknown option: $1" >&2; exit 2 ;;
     *) TARGET_SHA="$1"; shift ;;
   esac
 done
 
+run_priv() {
+  if [[ -n "$SUDO_CMD" ]]; then
+    "$SUDO_CMD" "$@"
+  else
+    "$@"
+  fi
+}
+
 cd "$REPO_DIR"
+
+CURRENT_SHA="$(git rev-parse HEAD)"
 
 if [[ -z "$TARGET_SHA" && -f "$MANIFEST" ]]; then
   TARGET_SHA="$(node -e 'const fs=require("fs"); const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); process.stdout.write(m.previous_sha||"");' "$MANIFEST")"
 fi
 
 if [[ -z "$TARGET_SHA" ]]; then
-  echo "Usage: ./scripts/rollback.sh <TARGET_SHA>" >&2
+  echo "Usage: ./scripts/rollback.sh <TARGET_SHA> [--restore-articles BACKUP_JSON] [--restore-nginx STAMP]" >&2
   exit 2
 fi
 
 echo "[rollback] Rolling back repository code to ${TARGET_SHA}..."
 git reset --hard "$TARGET_SHA"
 
+RESOLVED_SHA="$(git rev-parse HEAD)"
+SHORT_SHA="$(git rev-parse --short=12 HEAD)"
+ROLLED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+NODE_VER="$(node -v)"
+
+mkdir -p "${REPO_DIR}/html"
+cat > "$MANIFEST" <<EOF
+{
+  "service": "swiadek-dziejow.pl",
+  "git_sha": "${RESOLVED_SHA}",
+  "short_sha": "${SHORT_SHA}",
+  "previous_sha": "${CURRENT_SHA}",
+  "rolled_back_from": "${CURRENT_SHA}",
+  "deployed_at": "${ROLLED_AT}",
+  "node": "${NODE_VER}"
+}
+EOF
+chmod 0644 "$MANIFEST"
+
 if [[ -n "$RESTORE_ARTICLES" ]]; then
-  echo "[rollback] Restoring CMS articles from ${RESTORE_ARTICLES}..."
+  echo "[rollback] Explicitly restoring CMS articles from ${RESTORE_ARTICLES}..."
   node "${REPO_DIR}/scripts/backup-articles.mjs" --restore "$RESTORE_ARTICLES" --target "$CMS_DATA_FILE"
 fi
 
 if [[ -n "$RESTORE_NGINX" ]]; then
-  echo "[rollback] Restoring Nginx configs from stamp ${RESTORE_NGINX}..."
-  if [[ -f "/var/backups/swiadek-nginx/swiadek-dziejow.pl.${RESTORE_NGINX}.bak" ]]; then
-    sudo cp -a "/var/backups/swiadek-nginx/swiadek-dziejow.pl.${RESTORE_NGINX}.bak" /etc/nginx/sites-available/swiadek-dziejow.pl
+  echo "[rollback] Restoring system/Nginx configs from stamp ${RESTORE_NGINX}..."
+  SNAP_DIR="${NGINX_BACKUP_DIR}/${RESTORE_NGINX}"
+  if [[ -d "$SNAP_DIR" ]]; then
+    if [[ -d "${SNAP_DIR}/sites" ]]; then
+      for f in "${SNAP_DIR}/sites/"*; do
+        [[ -f "$f" ]] && run_priv cp -a "$f" "${NGINX_SITES_DIR}/$(basename "$f")"
+      done
+    fi
+    if [[ -d "${SNAP_DIR}/snippets" ]]; then
+      run_priv rm -f "${NGINX_SNIPPETS_DIR}"/swiadek-*.conf
+      for f in "${SNAP_DIR}/snippets/"*; do
+        [[ -f "$f" ]] && run_priv cp -a "$f" "${NGINX_SNIPPETS_DIR}/$(basename "$f")"
+      done
+    fi
+    if [[ -d "${SNAP_DIR}/systemd" ]]; then
+      run_priv rm -f "${SYSTEMD_DIR}"/swiadek-*
+      for f in "${SNAP_DIR}/systemd/"*; do
+        [[ -f "$f" ]] && run_priv cp -a "$f" "${SYSTEMD_DIR}/$(basename "$f")"
+      done
+      run_priv "$SYSTEMCTL_CMD" daemon-reload
+    fi
+    if [[ -d "${SNAP_DIR}/sbin" ]]; then
+      run_priv rm -f "${SBIN_DIR}"/swiadek-*.sh
+      for f in "${SNAP_DIR}/sbin/"*; do
+        [[ -f "$f" ]] && run_priv cp -a "$f" "${SBIN_DIR}/$(basename "$f")"
+      done
+    fi
+    if [[ -d "${SNAP_DIR}/shell" ]]; then
+      for f in "${SNAP_DIR}/shell/"*; do
+        [[ -f "$f" ]] && run_priv cp -a "$f" "${TECH_SHELL_DIR}/$(basename "$f")"
+      done
+    fi
+  else
+    if [[ -f "${NGINX_BACKUP_DIR}/swiadek-dziejow.pl.${RESTORE_NGINX}.bak" ]]; then
+      run_priv cp -a "${NGINX_BACKUP_DIR}/swiadek-dziejow.pl.${RESTORE_NGINX}.bak" "${NGINX_SITES_DIR}/swiadek-dziejow.pl"
+    fi
+    if [[ -f "${NGINX_BACKUP_DIR}/atlas.swiadek-dziejow.pl.${RESTORE_NGINX}.bak" ]]; then
+      run_priv cp -a "${NGINX_BACKUP_DIR}/atlas.swiadek-dziejow.pl.${RESTORE_NGINX}.bak" "${NGINX_SITES_DIR}/atlas.swiadek-dziejow.pl"
+    fi
   fi
-  if [[ -f "/var/backups/swiadek-nginx/atlas.swiadek-dziejow.pl.${RESTORE_NGINX}.bak" ]]; then
-    sudo cp -a "/var/backups/swiadek-nginx/atlas.swiadek-dziejow.pl.${RESTORE_NGINX}.bak" /etc/nginx/sites-available/atlas.swiadek-dziejow.pl
-  fi
-  sudo nginx -t
-  sudo systemctl reload nginx
+  run_priv "$NGINX_CMD" -t
+  run_priv "$SYSTEMCTL_CMD" reload nginx
 fi
 
-sudo systemctl restart swiadek-dziejow-articles.service
+run_priv "$SYSTEMCTL_CMD" restart swiadek-dziejow-articles.service
 
-echo "[rollback] Verifying service health..."
-node "${REPO_DIR}/scripts/smoke-test.mjs" --base-url "$BASE_URL"
-echo "[rollback] Rollback to ${TARGET_SHA} completed."
+if [[ "$SKIP_SMOKE" -eq 0 ]]; then
+  echo "[rollback] Verifying service health..."
+  if [[ -n "${DEPLOY_SMOKE_CMD:-}" ]]; then
+    $DEPLOY_SMOKE_CMD --base-url "$BASE_URL"
+  else
+    node "${REPO_DIR}/scripts/smoke-test.mjs" --base-url "$BASE_URL"
+  fi
+fi
+
+echo "[rollback] Rollback to ${RESOLVED_SHA} completed."
