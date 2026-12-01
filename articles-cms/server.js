@@ -19,13 +19,51 @@ const DATA_DIR = EXPLICIT_DATA_FILE
   ? path.dirname(EXPLICIT_DATA_FILE)
   : EXPLICIT_DATA_DIR || path.join(__dirname, ".local-data");
 const DATA_FILE = EXPLICIT_DATA_FILE || path.join(DATA_DIR, "articles.json");
+const ROLLUP_FILE = path.join(DATA_DIR, "analytics-rollup.json");
+const ROLLUP_LOCK_FILE = `${ROLLUP_FILE}.lock`;
 const SEED_FILE = path.join(__dirname, "fixtures", "articles.seed.json");
 
 const MAX_BODY_BYTES = 512 * 1024;
+const MAX_METRICS_BODY_BYTES = 4096;
 const MAX_INLINE_DATA_IMAGE_CHARS = 4096;
 const ARTICLES_PATH = "/artykuly-historyczne";
 const SITE_NAME = "Świadek Dziejów";
 const SITE_IMAGE = "/assets/hero_bg-social.jpg";
+const ATLAS_CORS_ORIGIN = "https://atlas.swiadek-dziejow.pl";
+
+const ALLOWED_ANALYTICS_HOSTS = new Set(["swiadek-dziejow.pl", "atlas.swiadek-dziejow.pl"]);
+const ALLOWED_ANALYTICS_GOALS = new Set([
+  "video_embed_play_intent",
+  "outbound_youtube_click",
+  "outbound_source_click",
+  "social_outbound_click",
+  "eco_cross_nav",
+  "article_read_complete",
+  "workshop_engage",
+  "hp_timeline_engage",
+  "hp_journey_complete",
+  "tech_epoch_milestone",
+  "atlas_explore_engage",
+  "milionerzy_start",
+  "milionerzy_complete",
+  "trebusz_first_shot",
+  "trebusz_complete",
+  "game_share_card",
+]);
+const ALLOWED_METRICS_KEYS = new Set([
+  "host",
+  "event_type",
+  "path",
+  "goal",
+  "slug",
+  "video_id",
+  "placement",
+  "utm_source",
+  "utm_medium",
+  "utm_campaign",
+]);
+const BOT_UA_REGEX =
+  /bot|crawler|spider|slurp|lighthouse|gtmetrix|facebookexternalhit|meta-externalagent|gptbot|claudebot|ahrefsbot|semrushbot/i;
 
 /* ----------------------------------------------------------------------------
  * Security headers & response helpers
@@ -45,12 +83,12 @@ function withSecurityHeaders(res, contentType = "application/json; charset=utf-8
       "base-uri 'self'",
       "frame-ancestors 'self'",
       "form-action 'self'",
-      "img-src 'self' https: data:",
+      "img-src 'self' https://app.mumro.io https: data:",
       "style-src 'self' 'unsafe-inline'",
       "font-src 'self'",
       `script-src 'self' https://app.mumro.io 'sha256-${PAGE_SCRIPT_HASH}'`,
-      "frame-src https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com https://www.instagram.com https://www.facebook.com https://www.tiktok.com https://www.dailymotion.com",
-      "connect-src 'self'",
+      "frame-src https://www.youtube.com https://www.youtube-nocookie.com",
+      "connect-src 'self' https://app.mumro.io",
       "object-src 'none'",
     ].join("; "),
   );
@@ -91,9 +129,37 @@ function escapeAttr(value) {
   return escapeHtml(value).replaceAll("`", "&#096;");
 }
 
-// Keep the site's punctuation consistent for existing and newly imported copy.
+// Normalize Polish en-dash (półpauza –) and numeric ranges in plain text fields.
 function normalizeTypography(value) {
-  return String(value ?? "").replace(/\u2014|&mdash;|&#0*8212;|&#x0*2014;/gi, "-");
+  return String(value ?? "")
+    .replace(/\u2014|&mdash;|&#0*8212;|&#x0*2014;/gi, "\u2013")
+    .replace(/([ \t]+)[-\u2013\u2014]([ \t]+)/g, "$1\u2013$2")
+    .replace(/(?<![\w/.-])(\d{1,4})-(\d{1,4})(?![\w/.-])/g, "$1\u2013$2");
+}
+
+function bindPolishPrepositions(text) {
+  return String(text ?? "").replace(/(?<=^|[\s(\u00A0„"«])([wizoauWIZOAU])[ \t]+/g, "$1\u00A0");
+}
+
+// Apply Polish dash & single-letter preposition binding strictly to prose text nodes outside HTML tags/code.
+function normalizeHtmlTypography(html) {
+  const parts = String(html ?? "").split(/(<[^>]+>)/g);
+  let skipDepth = 0;
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i];
+    if (i % 2 === 1) {
+      if (/^<(?:script|style|code|pre|kbd|samp)\b/i.test(part) && !/\/>$/.test(part)) {
+        skipDepth += 1;
+      } else if (/^<\/(?:script|style|code|pre|kbd|samp)\b/i.test(part)) {
+        skipDepth = Math.max(0, skipDepth - 1);
+      }
+      continue;
+    }
+    if (skipDepth === 0 && part) {
+      parts[i] = bindPolishPrepositions(normalizeTypography(part));
+    }
+  }
+  return parts.join("");
 }
 
 function normalizeMetadata(meta) {
@@ -131,7 +197,7 @@ function normalizeArticleText(article) {
     ...article,
     title: normalizeTypography(article.title),
     excerpt: article.excerpt != null ? normalizeTypography(article.excerpt) : article.excerpt,
-    content_html: normalizeTypography(article.content_html),
+    content_html: normalizeHtmlTypography(article.content_html),
     metadata: normalizeMetadata(article.metadata),
     previous_slugs: Array.isArray(article.previous_slugs)
       ? article.previous_slugs.filter((s) => typeof s === "string" && s.length > 0)
@@ -320,7 +386,10 @@ function isAuthorized(req) {
  * ------------------------------------------------------------------------- */
 
 let writeQueue = Promise.resolve();
+let metricsWriteQueue = Promise.resolve();
 let articlesCache = null;
+let renderCache = { versionKey: "", entries: new Map() };
+let rollupCache = null;
 
 function withWriteLock(fn) {
   const next = writeQueue.then(fn, fn);
@@ -331,11 +400,36 @@ function withWriteLock(fn) {
   return next;
 }
 
+function withMetricsWriteLock(fn) {
+  const next = metricsWriteQueue.then(fn, fn);
+  metricsWriteQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+function getCachedRender(routeKey, computeFn) {
+  const vKey = articlesCache ? `${articlesCache.file}:${articlesCache.mtimeMs}:${articlesCache.size}` : "";
+  if (!vKey) return computeFn();
+  if (renderCache.versionKey !== vKey) {
+    renderCache = { versionKey: vKey, entries: new Map() };
+  }
+  if (renderCache.entries.has(routeKey)) {
+    return renderCache.entries.get(routeKey);
+  }
+  const rendered = computeFn();
+  if (renderCache.entries.size < 512) {
+    renderCache.entries.set(routeKey, rendered);
+  }
+  return rendered;
+}
+
 async function acquireFileLock(lockPath, timeoutMs = 10000) {
   const deadline = Date.now() + timeoutMs;
   while (true) {
     try {
-      const handle = await fs.open(lockPath, "wx", 0o600);
+      const handle = await fs.open(lockPath, "wx", 0o660);
       await handle.writeFile(`${process.pid}:${Date.now()}\n`, "utf8");
       await handle.close();
       return async () => {
@@ -360,8 +454,8 @@ async function acquireFileLock(lockPath, timeoutMs = 10000) {
   }
 }
 
-async function atomicWriteText(targetPath, content, mode = 0o640) {
-  await fs.mkdir(path.dirname(targetPath), { recursive: true, mode: 0o750 });
+async function atomicWriteText(targetPath, content, mode = 0o660) {
+  await fs.mkdir(path.dirname(targetPath), { recursive: true, mode: 0o770 });
   const tempFile = `${targetPath}.${process.pid}.${Date.now()}.${crypto.randomUUID()}.tmp`;
   let handle = null;
   try {
@@ -391,7 +485,7 @@ async function atomicWriteText(targetPath, content, mode = 0o640) {
 }
 
 async function ensureDataFile() {
-  await fs.mkdir(DATA_DIR, { recursive: true, mode: 0o750 });
+  await fs.mkdir(DATA_DIR, { recursive: true, mode: 0o770 });
   try {
     await fs.access(DATA_FILE);
   } catch (err) {
@@ -404,13 +498,13 @@ async function ensureDataFile() {
       try {
         const seedRaw = await fs.readFile(SEED_FILE, "utf8");
         JSON.parse(seedRaw);
-        await atomicWriteText(DATA_FILE, seedRaw, 0o640);
+        await atomicWriteText(DATA_FILE, seedRaw, 0o660);
         return;
       } catch {
         // Fall back to empty array if seed file is absent.
       }
     }
-    await atomicWriteText(DATA_FILE, "[]\n", 0o640);
+    await atomicWriteText(DATA_FILE, "[]\n", 0o660);
   }
 }
 
@@ -447,7 +541,7 @@ async function loadArticles({ bypassCache = false } = {}) {
 async function saveArticles(articles) {
   await ensureDataFile();
   const serialized = `${JSON.stringify(articles, null, 2)}\n`;
-  await atomicWriteText(DATA_FILE, serialized, 0o640);
+  await atomicWriteText(DATA_FILE, serialized, 0o660);
   const stat = await fs.stat(DATA_FILE);
   articlesCache = {
     file: DATA_FILE,
@@ -455,25 +549,235 @@ async function saveArticles(articles) {
     size: stat.size,
     items: articles.map(normalizeArticleText),
   };
+  renderCache = { versionKey: "", entries: new Map() };
 }
 
-function parseBody(req) {
+function createEmptyHostBucket() {
+  return {
+    pageviews: 0,
+    conversions: 0,
+    goals: {},
+    by_day: {},
+    by_article: {},
+    by_video: {},
+    by_path: {},
+    by_utm_source: {},
+  };
+}
+
+function createEmptyRollup() {
+  return {
+    schema_version: 1,
+    updated_at: null,
+    hosts: {
+      "swiadek-dziejow.pl": createEmptyHostBucket(),
+      "atlas.swiadek-dziejow.pl": createEmptyHostBucket(),
+    },
+  };
+}
+
+async function loadMetricsRollup({ bypassCache = false } = {}) {
+  await fs.mkdir(DATA_DIR, { recursive: true, mode: 0o770 });
+  let stat = null;
+  try {
+    stat = await fs.stat(ROLLUP_FILE);
+  } catch (err) {
+    if (err?.code !== "ENOENT") throw err;
+    return createEmptyRollup();
+  }
+
+  if (
+    !bypassCache &&
+    rollupCache &&
+    rollupCache.file === ROLLUP_FILE &&
+    rollupCache.mtimeMs === stat.mtimeMs &&
+    rollupCache.size === stat.size
+  ) {
+    return rollupCache.data;
+  }
+
+  const raw = await fs.readFile(ROLLUP_FILE, "utf8");
+  const parsed = JSON.parse(raw);
+  const data =
+    parsed && typeof parsed === "object" && !Array.isArray(parsed) && parsed.hosts
+      ? parsed
+      : createEmptyRollup();
+  for (const host of ALLOWED_ANALYTICS_HOSTS) {
+    if (!data.hosts[host] || typeof data.hosts[host] !== "object") {
+      data.hosts[host] = createEmptyHostBucket();
+    }
+  }
+  rollupCache = { file: ROLLUP_FILE, mtimeMs: stat.mtimeMs, size: stat.size, data };
+  return data;
+}
+
+function validateMetricsPayload(payload) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return "Metrics payload must be a JSON object.";
+  }
+  for (const [key, val] of Object.entries(payload)) {
+    if (!ALLOWED_METRICS_KEYS.has(key)) {
+      return `Unexpected field in zero-PII metrics payload: ${key}`;
+    }
+    if (val != null && typeof val !== "string") {
+      return `Field ${key} must be a string.`;
+    }
+    if (typeof val === "string" && (val.includes("@") || /[\u0000-\u001f]/.test(val))) {
+      return `Field ${key} contains disallowed characters.`;
+    }
+  }
+
+  if (!ALLOWED_ANALYTICS_HOSTS.has(payload.host)) {
+    return "Invalid host (expected swiadek-dziejow.pl or atlas.swiadek-dziejow.pl).";
+  }
+  if (payload.event_type !== "pageview" && payload.event_type !== "conversion") {
+    return "Invalid event_type (expected pageview or conversion).";
+  }
+  if (payload.event_type === "conversion") {
+    if (!payload.goal || !ALLOWED_ANALYTICS_GOALS.has(payload.goal)) {
+      return "Invalid or missing conversion goal.";
+    }
+  } else if (payload.goal) {
+    return "goal must not be set on pageview events.";
+  }
+
+  if (
+    typeof payload.path !== "string" ||
+    !/^\/[A-Za-z0-9_./-]{0,239}$/.test(payload.path) ||
+    payload.path.includes("..")
+  ) {
+    return "Invalid path.";
+  }
+  if (payload.slug != null && payload.slug !== "" && !/^[a-z0-9-]{1,220}$/.test(payload.slug)) {
+    return "Invalid slug.";
+  }
+  if (payload.video_id != null && payload.video_id !== "" && !/^[A-Za-z0-9_-]{2,32}$/.test(payload.video_id)) {
+    return "Invalid video_id.";
+  }
+  if (payload.placement != null && payload.placement !== "" && !/^[A-Za-z0-9_.:/-]{1,80}$/.test(payload.placement)) {
+    return "Invalid placement.";
+  }
+  for (const utmField of ["utm_source", "utm_medium", "utm_campaign"]) {
+    const val = payload[utmField];
+    if (val != null && val !== "" && !/^[A-Za-z0-9_.:/-]{1,160}$/.test(val)) {
+      return `Invalid ${utmField}.`;
+    }
+  }
+  return null;
+}
+
+function incBoundedCounter(mapObj, key, maxKeys) {
+  if (!key) return;
+  if (Object.hasOwn(mapObj, key) || Object.keys(mapObj).length < maxKeys) {
+    mapObj[key] = (mapObj[key] || 0) + 1;
+  }
+}
+
+async function recordMetricsEvent(event) {
+  return withMetricsWriteLock(async () => {
+    await fs.mkdir(DATA_DIR, { recursive: true, mode: 0o770 });
+    const release = await acquireFileLock(ROLLUP_LOCK_FILE);
+    try {
+      const rollup = await loadMetricsRollup({ bypassCache: true });
+      const nowIso = new Date().toISOString();
+      const dayKey = nowIso.slice(0, 10);
+      const bucket = rollup.hosts[event.host] || (rollup.hosts[event.host] = createEmptyHostBucket());
+
+      if (!Object.hasOwn(bucket.by_day, dayKey)) {
+        const days = Object.keys(bucket.by_day).sort();
+        while (days.length >= 366) {
+          delete bucket.by_day[days.shift()];
+        }
+        bucket.by_day[dayKey] = { pageviews: 0, conversions: 0, goals: {} };
+      }
+      const dayEntry = bucket.by_day[dayKey];
+
+      if (event.event_type === "pageview") {
+        bucket.pageviews += 1;
+        dayEntry.pageviews += 1;
+        incBoundedCounter(bucket.by_path, event.path, 500);
+        if (event.utm_source) {
+          incBoundedCounter(bucket.by_utm_source, event.utm_source, 100);
+        }
+      } else {
+        bucket.conversions += 1;
+        dayEntry.conversions += 1;
+        bucket.goals[event.goal] = (bucket.goals[event.goal] || 0) + 1;
+        dayEntry.goals[event.goal] = (dayEntry.goals[event.goal] || 0) + 1;
+      }
+
+      if (event.slug && (Object.hasOwn(bucket.by_article, event.slug) || Object.keys(bucket.by_article).length < 300)) {
+        const art =
+          bucket.by_article[event.slug] ||
+          (bucket.by_article[event.slug] = {
+            pageviews: 0,
+            conversions: 0,
+            goals: {},
+            videos: {},
+          });
+        if (event.event_type === "pageview") {
+          art.pageviews += 1;
+        } else {
+          art.conversions += 1;
+          art.goals[event.goal] = (art.goals[event.goal] || 0) + 1;
+          if (event.video_id && (Object.hasOwn(art.videos, event.video_id) || Object.keys(art.videos).length < 30)) {
+            const av = art.videos[event.video_id] || (art.videos[event.video_id] = {});
+            av[event.goal] = (av[event.goal] || 0) + 1;
+          }
+        }
+      }
+
+      if (
+        event.event_type === "conversion" &&
+        event.video_id &&
+        (Object.hasOwn(bucket.by_video, event.video_id) || Object.keys(bucket.by_video).length < 200)
+      ) {
+        const vid = bucket.by_video[event.video_id] || (bucket.by_video[event.video_id] = {});
+        vid[event.goal] = (vid[event.goal] || 0) + 1;
+      }
+
+      rollup.updated_at = nowIso;
+      const serialized = `${JSON.stringify(rollup, null, 2)}\n`;
+      await atomicWriteText(ROLLUP_FILE, serialized, 0o660);
+      const stat = await fs.stat(ROLLUP_FILE);
+      rollupCache = { file: ROLLUP_FILE, mtimeMs: stat.mtimeMs, size: stat.size, data: rollup };
+    } finally {
+      await release();
+    }
+  });
+}
+
+function parseBody(req, maxBytes = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     let size = 0;
+    let settled = false;
     const chunks = [];
 
     req.on("data", (chunk) => {
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
+      if (settled) {
+        if (size > MAX_BODY_BYTES * 2) req.destroy();
+        return;
+      }
+      if (size > maxBytes) {
+        settled = true;
+        chunks.length = 0;
+        req.resume();
         reject(Object.assign(new Error("Request body too large"), { statusCode: 413 }));
-        req.destroy();
         return;
       }
       chunks.push(chunk);
     });
 
-    req.on("error", reject);
+    req.on("error", (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
     req.on("end", () => {
+      if (settled) return;
+      settled = true;
       try {
         const raw = Buffer.concat(chunks).toString("utf8");
         resolve(raw ? JSON.parse(raw) : {});
@@ -874,7 +1178,7 @@ function toStoredArticle(payload, articles) {
     slug,
     previous_slugs: previousSlugs,
     excerpt: incoming.excerpt != null ? normalizeTypography(incoming.excerpt) : null,
-    content_html: normalizeTypography(incoming.content_html ?? ""),
+    content_html: normalizeHtmlTypography(incoming.content_html ?? ""),
     status,
     scheduled_at: incoming.scheduled_at || null,
     metadata: normalizeMetadata(incoming.metadata || {}),
@@ -1251,7 +1555,7 @@ function renderRelated(article, articles) {
 </aside>`;
 }
 
-const SITE_LOGO = `<a class="brand" href="/" aria-label="Świadek Dziejów - strona główna">
+const SITE_LOGO = `<a class="brand" href="/">
   <span class="brand-mark" aria-hidden="true">SD</span>
   <span class="brand-name">Świadek Dziejów</span>
 </a>`;
@@ -1277,6 +1581,7 @@ function pageShell({
   ogImage = SITE_IMAGE,
   ogImageAlt = "",
   activeSection = "articles",
+  includeAnalytics = true,
 }) {
   const pageTitle = formatPageTitle(title, seoTitle);
   const metaDescription = description || "Artykuły historyczne Świadka Dziejów.";
@@ -1287,8 +1592,11 @@ function pageShell({
   const robotsTag = robotsMeta
     ? `<meta name="robots" content="${escapeAttr(robotsMeta)}">`
     : canonicalUrl
-      ? ""
+      ? '<meta name="robots" content="index, follow, max-image-preview:large">'
       : '<meta name="robots" content="noindex">';
+  const analyticsTags = includeAnalytics
+    ? `\n  <script async src="https://app.mumro.io/api/website-analytics/script.js?p=wa_DRu7oiXMoXiW117JsnANN4fb"></script>\n  <script defer src="/assets/sd-analytics.js?v=20261201"></script>`
+    : "";
 
   return `<!doctype html>
 <html lang="pl">
@@ -1309,13 +1617,14 @@ function pageShell({
   <meta name="twitter:title" content="${escapeAttr(pageTitle)}">
   <meta name="twitter:description" content="${escapeAttr(metaDescription)}">
   <meta property="og:image" content="${escapeAttr(ogImageUrl)}">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
   <meta name="twitter:image" content="${escapeAttr(ogImageUrl)}">${ogImageAltTags}
   ${canonicalUrl ? `<link rel="canonical" href="${escapeAttr(canonicalUrl)}">` : ""}
-  <link rel="alternate" type="application/rss+xml" title="Świadek Dziejów - artykuły" href="${BASE_URL}${ARTICLES_PATH}/feed.xml">
+  <link rel="alternate" type="application/rss+xml" title="Świadek Dziejów – artykuły" href="${BASE_URL}${ARTICLES_PATH}/feed.xml">
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="stylesheet" href="/assets/fonts.css?v=75203cbb7a14">
-  <link rel="stylesheet" href="/assets/articles.css?v=20261201b">
-  <script async src="https://app.mumro.io/api/website-analytics/script.js?p=wa_DRu7oiXMoXiW117JsnANN4fb"></script>
+  <link rel="stylesheet" href="/assets/articles.css?v=20261201b">${analyticsTags}
   ${extraHead}
 </head>
 <body class="${escapeAttr(bodyClass)}">
@@ -1495,11 +1804,11 @@ function renderIndex(articles, queryParams = new URLSearchParams()) {
     : !filtered.length
       ? `<div class="empty wrap">Brak artykułów pasujących do wybranego filtra. <a href="${ARTICLES_PATH}">Pokaż wszystkie artykuły</a>.</div>`
       : `${featuredBlock ? `<section class="wrap featured-wrap" id="featuredWrap">${featuredBlock}</section>` : ""}
-${rest.length ? `<section class="wrap grid-section"><p class="kicker grid-kicker">${hasFilter ? "Wyniki wyszukiwania" : "Wszystkie teksty"}</p><div class="grid" id="articlesListGrid">\n${cards}\n</div></section>` : ""}`;
+${rest.length ? `<section class="wrap grid-section"><h2 class="kicker grid-kicker">${hasFilter ? "Wyniki wyszukiwania" : "Wszystkie teksty"}</h2><div class="grid" id="articlesListGrid">\n${cards}\n</div></section>` : ""}`;
 
   return pageShell({
     title: "Artykuły historyczne",
-    description: "Dłuższe artykuły historyczne Świadka Dziejów - eseje o ludziach, decyzjach i epokach.",
+    description: "Dłuższe artykuły historyczne Świadka Dziejów – eseje o ludziach, decyzjach i epokach.",
     canonicalUrl: `${BASE_URL}${ARTICLES_PATH}`,
     robotsMeta: hasFilter ? "noindex, follow" : "",
     ogType: "website",
@@ -1560,15 +1869,15 @@ function renderArticle(article, articles) {
   <header class="wrap article-head">
     ${breadcrumbs.html}
     <p class="kicker">Artykuł historyczny</p>
-    <h1>${escapeHtml(article.title)}</h1>
-    ${article.excerpt ? `<p class="article-standfirst">${escapeHtml(article.excerpt)}</p>` : ""}
+    <h1>${bindPolishPrepositions(escapeHtml(article.title))}</h1>
+    ${article.excerpt ? `<p class="article-standfirst">${bindPolishPrepositions(escapeHtml(article.excerpt))}</p>` : ""}
     <div class="article-meta">
       ${published ? `<time datetime="${escapeAttr(published)}">${escapeHtml(formatDate(published))}</time>` : ""}
       <span class="dot" aria-hidden="true"></span>
       <span>${escapeHtml(readingLabel(article))}</span>
     </div>
     ${tags}
-    <p class="editorial-note">Autor: <a href="/o-projekcie#autor">${escapeHtml(authorName)}</a> · Świadek Dziejów · <a href="https://www.youtube.com/@swiadek_dziejow" target="_blank" rel="noopener noreferrer">Kanał YouTube</a> · <a href="/o-projekcie#kontakt">Zgłoś uwagę do tekstu</a></p>
+    <p class="editorial-note">Autor: <a href="/o-projekcie#autor">${escapeHtml(authorName)}</a> · Świadek Dziejów · <a href="https://www.youtube.com/@swiadek_dziejow" target="_blank" rel="noopener noreferrer" data-sd-placement="article_head">Kanał YouTube</a> · <a href="/o-projekcie#kontakt">Zgłoś uwagę do tekstu</a></p>
   </header>
   <div class="article-body wrap${tocBlock ? " has-toc" : ""}">
     ${tocBlock ? `<div class="toc-col">${tocBlock}</div>` : ""}
@@ -1579,7 +1888,7 @@ function renderArticle(article, articles) {
       <span class="share-label">Udostępnij</span>
       <a class="share-link" href="https://www.facebook.com/sharer/sharer.php?u=${shareUrl}" target="_blank" rel="noopener noreferrer">Facebook</a>
       <a class="share-link" href="https://twitter.com/intent/tweet?url=${shareUrl}&text=${shareText}" target="_blank" rel="noopener noreferrer">X</a>
-      <a class="share-link" href="https://www.youtube.com/@swiadek_dziejow" target="_blank" rel="noopener noreferrer">Subskrybuj na YouTube</a>
+      <a class="share-link" href="https://www.youtube.com/@swiadek_dziejow" target="_blank" rel="noopener noreferrer" data-sd-placement="article_share">Subskrybuj na YouTube</a>
       <a class="share-link" href="${ARTICLES_PATH}">← Wszystkie artykuły</a>
     </div>
   </div>
@@ -1595,6 +1904,7 @@ function notFoundPage() {
     ogType: "website",
     bodyClass: "page-error",
     activeSection: "",
+    includeAnalytics: false,
     body: `<section class="wrap hero error-hero">
   <p class="kicker">404</p>
   <h1>Nie znaleziono artykułu.</h1>
@@ -1638,7 +1948,7 @@ function feedXml(articles) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0">
 <channel>
-  <title>Świadek Dziejów - artykuły historyczne</title>
+  <title>Świadek Dziejów – artykuły historyczne</title>
   <link>${BASE_URL}${ARTICLES_PATH}</link>
   <description>Dłuższe artykuły historyczne Świadka Dziejów.</description>
   <language>pl-PL</language>
@@ -1680,6 +1990,85 @@ ${body}
 /* ----------------------------------------------------------------------------
  * Request handling
  * ------------------------------------------------------------------------- */
+
+function checkAndApplyMetricsCors(req, res) {
+  const origin = (req.headers.origin || "").trim();
+  res.setHeader("Vary", "Origin");
+  if (!origin) return true;
+  if (origin === ATLAS_CORS_ORIGIN) {
+    res.setHeader("Access-Control-Allow-Origin", ATLAS_CORS_ORIGIN);
+    res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    res.setHeader("Access-Control-Max-Age", "86400");
+    return true;
+  }
+  if (
+    origin === BASE_URL ||
+    origin === "https://swiadek-dziejow.pl" ||
+    /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(origin)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+async function handleArticleMetrics(req, res) {
+  res.setHeader("Cache-Control", "no-store");
+
+  if (!checkAndApplyMetricsCors(req, res)) {
+    sendJson(res, 403, { error: "forbidden_origin" });
+    return;
+  }
+
+  if (req.method === "OPTIONS") {
+    withSecurityHeaders(res, "text/plain; charset=utf-8");
+    res.statusCode = 204;
+    res.end();
+    return;
+  }
+
+  if (req.method === "GET") {
+    if (!CMS_SECRET) {
+      sendJson(res, 503, { error: "cms_secret_not_configured" });
+      return;
+    }
+    if (!isAuthorized(req)) {
+      sendJson(res, 401, { error: "unauthorized" });
+      return;
+    }
+    const rollup = await loadMetricsRollup();
+    sendJson(res, 200, rollup);
+    return;
+  }
+
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "GET, POST, OPTIONS");
+    sendJson(res, 405, { error: "method_not_allowed" });
+    return;
+  }
+
+  if (BOT_UA_REGEX.test(req.headers["user-agent"] || "")) {
+    sendJson(res, 202, { ok: true, ignored: "bot" });
+    return;
+  }
+
+  try {
+    const payload = await parseBody(req, MAX_METRICS_BODY_BYTES);
+    const validationError = validateMetricsPayload(payload);
+    if (validationError) {
+      sendJson(res, 422, { error: "validation_error", message: validationError });
+      return;
+    }
+    await recordMetricsEvent(payload);
+    sendJson(res, 202, { ok: true });
+  } catch (error) {
+    const statusCode = error.statusCode || 500;
+    sendJson(res, statusCode, {
+      error: statusCode === 500 ? "internal_error" : "request_error",
+      message: statusCode === 500 ? "Internal error." : error.message,
+    });
+  }
+}
 
 async function handleCms(req, res) {
   if (!CMS_SECRET) {
@@ -1736,28 +2125,31 @@ async function handlePublic(req, res, url, pathname) {
 
   if (pathname === ARTICLES_PATH) {
     if (redirectCanonical(res, url, pathname)) return;
-    sendHtml(res, 200, renderIndex(articles, url.searchParams));
+    const html = url.search
+      ? renderIndex(articles, url.searchParams)
+      : getCachedRender("index", () => renderIndex(articles, url.searchParams));
+    sendHtml(res, 200, html);
     return;
   }
 
   if (pathname === `${ARTICLES_PATH}/feed.json`) {
     if (redirectCanonical(res, url, pathname)) return;
     res.setHeader("Cache-Control", "no-store");
-    sendJson(res, 200, feedPayload(articles));
+    sendJson(res, 200, getCachedRender("feed.json", () => feedPayload(articles)));
     return;
   }
 
   if (pathname === `${ARTICLES_PATH}/feed.xml`) {
     if (redirectCanonical(res, url, pathname)) return;
     res.setHeader("Cache-Control", "public, max-age=600");
-    sendXml(res, 200, feedXml(articles));
+    sendXml(res, 200, getCachedRender("feed.xml", () => feedXml(articles)));
     return;
   }
 
   if (pathname === `${ARTICLES_PATH}/sitemap.xml`) {
     if (redirectCanonical(res, url, pathname)) return;
     res.setHeader("Cache-Control", "public, max-age=600");
-    sendXml(res, 200, sitemapXml(articles));
+    sendXml(res, 200, getCachedRender("sitemap.xml", () => sitemapXml(articles)));
     return;
   }
 
@@ -1776,7 +2168,11 @@ async function handlePublic(req, res, url, pathname) {
     const article = pub.find((item) => item.slug === slug);
     if (article) {
       if (redirectCanonical(res, url, `${ARTICLES_PATH}/${encodeURIComponent(article.slug)}`)) return;
-      sendHtml(res, 200, renderArticle(article, articles));
+      sendHtml(
+        res,
+        200,
+        getCachedRender(`article:${article.slug}`, () => renderArticle(article, articles)),
+      );
       return;
     }
 
@@ -1807,6 +2203,11 @@ async function handler(req, res) {
 
     if (pathname === "/api/mumro/articles") {
       await handleCms(req, res);
+      return;
+    }
+
+    if (pathname === "/api/mumro/article-metrics") {
+      await handleArticleMetrics(req, res);
       return;
     }
 

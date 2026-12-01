@@ -10,7 +10,8 @@
     "docs/agent/deployment.md",
     "docs/agent/security.md",
     "docs/agent/testing.md",
-    "docs/agent/hosting-benchmark.md"
+    "docs/agent/hosting-benchmark.md",
+    "docs/agent/analytics-mumro.md"
   ],
   "required_scripts": [
     "scripts/backup-articles.mjs",

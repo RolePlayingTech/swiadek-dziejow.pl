@@ -88,11 +88,16 @@ test("public copy, imports, structured data, search/tags and CSP hash work end-t
   assert.equal(response.headers.get("x-frame-options"), "SAMEORIGIN");
 
   const html = await response.text();
-  assert.match(html, /<h1>Historia - pamięć<\/h1>/);
-  assert.match(html, /<title>Historia i pamięć - opracowanie · Świadek Dziejów<\/title>/);
+  assert.match(html, /<h1>Historia – pamięć<\/h1>/);
+  assert.match(html, /<title>Historia i pamięć – opracowanie · Świadek Dziejów<\/title>/);
   assert.match(html, /<meta name="description" content="Dedykowany opis meta niezależny od leadu artykułu\.">/);
-  assert.match(html, /<p class="article-standfirst">Opis - kontekst<\/p>/);
-  assert.match(html, /Fakt - interpretacja/);
+  assert.match(html, /<meta name="robots" content="index, follow, max-image-preview:large">/);
+  assert.match(html, /<meta property="og:image:width" content="1200">/);
+  assert.match(html, /<meta property="og:image:height" content="630">/);
+  assert.match(html, /<p class="article-standfirst">Opis – kontekst<\/p>/);
+  assert.match(html, /Fakt – interpretacja/);
+  assert.match(html, /src="\/assets\/sd-analytics\.js\?v=20261201"/);
+  assert.doesNotMatch(html, /class="brand"[^>]*aria-label=/);
   assert.doesNotMatch(html, /\u2014|&mdash;|&#8212;/);
   assert.match(html, /data-yt="7BHBd5FdgeM"/);
   assert.match(html, /width="1280" height="720"/);
@@ -100,10 +105,13 @@ test("public copy, imports, structured data, search/tags and CSP hash work end-t
   assert.match(html, /<figcaption>Zobacz film<\/figcaption>/);
   assert.match(html, /<h2 class="lead-h content-heading" id="rozdzial-1">/);
 
+  const cspHeader = response.headers.get("content-security-policy") || "";
+  assert.match(cspHeader, /connect-src 'self' https:\/\/app\.mumro\.io/);
+  assert.match(cspHeader, /frame-src https:\/\/www\.youtube\.com https:\/\/www\.youtube-nocookie\.com(?:;|$)/);
+
   const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)[1];
   const hash = createHash("sha256").update(script).digest("base64");
-  const scriptPolicy = response.headers
-    .get("content-security-policy")
+  const scriptPolicy = cspHeader
     .split(";")
     .find((part) => part.trim().startsWith("script-src "));
   assert.ok(scriptPolicy.includes(`'sha256-${hash}'`));
@@ -135,8 +143,10 @@ test("public copy, imports, structured data, search/tags and CSP hash work end-t
   // Index CollectionPage JSON-LD and tag/query filter
   const indexHtml = await (await fetch(`${base}/artykuly-historyczne`)).text();
   assert.match(indexHtml, /"@type":"CollectionPage"/);
+  assert.match(indexHtml, /<meta name="robots" content="index, follow, max-image-preview:large">/);
   const filteredHtml = await (await fetch(`${base}/artykuly-historyczne?tag=Polska&q=pamięć`)).text();
   assert.match(filteredHtml, /<meta name="robots" content="noindex, follow">/);
+  assert.match(filteredHtml, /<h2 class="kicker grid-kicker">Wyniki wyszukiwania<\/h2>/);
   assert.match(filteredHtml, /Znaleziono wpisów: 1/);
 
   const sitemap1 = await (await fetch(`${base}/artykuly-historyczne/sitemap.xml`)).text();
@@ -146,10 +156,10 @@ test("public copy, imports, structured data, search/tags and CSP hash work end-t
   assert.match(sitemap1, /<loc>https:\/\/swiadek-dziejow\.pl\/artykuly-historyczne\/existing<\/loc>\s*<lastmod>2026-01-01T12:00:00\.000Z<\/lastmod>/);
 
   const feed = await (await fetch(`${base}/artykuly-historyczne/feed.json`)).json();
-  assert.equal(feed.items[0].title, "Historia - pamięć");
-  assert.equal(feed.items[0].excerpt, "Opis - kontekst");
+  assert.equal(feed.items[0].title, "Historia – pamięć");
+  assert.equal(feed.items[0].excerpt, "Opis – kontekst");
   const xml = await (await fetch(`${base}/artykuly-historyczne/feed.xml`)).text();
-  assert.match(xml, /Historia - pamięć/);
+  assert.match(xml, /Historia – pamięć/);
 
   const result = await fetch(`${base}/api/mumro/articles`, {
     method: "POST",
@@ -158,20 +168,23 @@ test("public copy, imports, structured data, search/tags and CSP hash work end-t
       site: { id: "test" },
       article: {
         id: "new",
-        title: "Nowy \u2014 tekst",
+        title: "Nowy \u2014 tekst 1904-1905",
         slug: "nowy-tekst",
         status: "draft",
         excerpt: "Opis &#x2014; dalej",
-        content_html: "<p>Treść &mdash; ciąg dalszy</p>",
+        content_html: '<p>Treść &mdash; w cieniu i z <a href="https://swiadek-dziejow.pl/1904-1905">lat 1904-1905</a>.</p>',
       },
     }),
   });
   assert.equal(result.status, 200);
   const saved = JSON.parse(await fs.readFile(path.join(dataDir, "articles.json"), "utf8"));
   const imported = saved.find((item) => item.slug === "nowy-tekst");
-  assert.equal(imported.title, "Nowy - tekst");
-  assert.equal(imported.excerpt, "Opis - dalej");
-  assert.equal(imported.content_html, "<p>Treść - ciąg dalszy</p>");
+  assert.equal(imported.title, "Nowy – tekst 1904–1905");
+  assert.equal(imported.excerpt, "Opis – dalej");
+  assert.equal(
+    imported.content_html,
+    '<p>Treść – w\u00A0cieniu i\u00A0z\u00A0<a href="https://swiadek-dziejow.pl/1904-1905">lat 1904–1905</a>.</p>',
+  );
   assert.equal(imported.status, "draft");
 
   const draft = await fetch(`${base}/artykuly-historyczne/nowy-tekst/`, { redirect: "manual" });
@@ -179,6 +192,7 @@ test("public copy, imports, structured data, search/tags and CSP hash work end-t
   const errorPage = await draft.text();
   assert.match(errorPage, /<meta name="robots" content="noindex">/);
   assert.doesNotMatch(errorPage, /rel="canonical"/);
+  assert.doesNotMatch(errorPage, /website-analytics\/script\.js|sd-analytics\.js/);
   assert.doesNotMatch(await (await fetch(`${base}/artykuly-historyczne/sitemap.xml`)).text(), /nowy-tekst/);
 });
 
@@ -245,10 +259,10 @@ test("allowlist HTML sanitizer and metadata escaping block XSS, entity schemes, 
   }
 
   const articleBody = await (await fetch(`${base}/artykuly-historyczne/xss-meta`)).text();
-  // Paragraph with two links must stay a valid <p> without injecting a block <figure> inside it
+  // Paragraph with two links must stay a valid <p> without injecting a block <figure> inside it (with Polish \u00A0 preposition binding)
   assert.match(
     articleBody,
-    /<p>Bezpieczny akapit z <a href="https:\/\/swiadek-dziejow\.pl\/o-projekcie">pierwszym linkiem<\/a> i <a href="https:\/\/youtu\.be\/7BHBd5FdgeM">drugim linkiem w tym samym akapicie<\/a>\.<\/p>/,
+    /<p>Bezpieczny akapit z\u00A0<a href="https:\/\/swiadek-dziejow\.pl\/o-projekcie">pierwszym linkiem<\/a> i\u00A0<a href="https:\/\/youtu\.be\/7BHBd5FdgeM">drugim linkiem w\u00A0tym samym akapicie<\/a>\.<\/p>/,
   );
 });
 
@@ -603,4 +617,196 @@ test("merged 12-article dataset renders all 12 essays with VideoObject Clip chap
     }),
   });
   assert.equal(apiRes.status, 200);
+});
+
+test("zero-PII analytics rollup /api/mumro/article-metrics: allowlist, Atlas CORS, bot guard, auth GET, render cache invalidation & 65 concurrent POSTs", { timeout: 25000 }, async (t) => {
+  const { base, dataDir } = await startTestCms(t, [
+    {
+      external_id: "cache-test",
+      source_key: "test:cache",
+      slug: "cache-test",
+      title: "Wersja pierwsza",
+      content_html: "<p>Treść początkowa.</p>",
+      status: "published",
+      published_at: "2026-06-01T12:00:00Z",
+    },
+  ]);
+
+  // 1) Verify render cache serves initial HTML and invalidates immediately upon CMS update
+  const cachedHtml1 = await (await fetch(`${base}/artykuly-historyczne/cache-test`)).text();
+  assert.match(cachedHtml1, /Treść początkowa\./);
+  const updateRes = await fetch(`${base}/api/mumro/articles`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer test-only-secret" },
+    body: JSON.stringify({
+      site: { id: "test" },
+      article: {
+        id: "cache",
+        external_id: "cache-test",
+        slug: "cache-test",
+        title: "Wersja druga",
+        content_html: "<p>Treść zaktualizowana natychmiast.</p>",
+        status: "publish",
+      },
+    }),
+  });
+  assert.equal(updateRes.status, 200);
+  const cachedHtml2 = await (await fetch(`${base}/artykuly-historyczne/cache-test`)).text();
+  assert.match(cachedHtml2, /Treść zaktualizowana natychmiast\./);
+
+  // 2) GET /api/mumro/article-metrics requires Bearer MUMRO_CMS_SECRET
+  const unauthGet = await fetch(`${base}/api/mumro/article-metrics`);
+  assert.equal(unauthGet.status, 401);
+  const authGetEmpty = await fetch(`${base}/api/mumro/article-metrics`, {
+    headers: { Authorization: "Bearer test-only-secret" },
+  });
+  assert.equal(authGetEmpty.status, 200);
+  assert.equal(authGetEmpty.headers.get("cache-control"), "no-store");
+  const initialRollup = await authGetEmpty.json();
+  assert.equal(initialRollup.hosts["swiadek-dziejow.pl"].pageviews, 0);
+  assert.equal(initialRollup.hosts["atlas.swiadek-dziejow.pl"].pageviews, 0);
+
+  // 3) CORS strict allowlist: ONLY https://atlas.swiadek-dziejow.pl gets ACAO; foreign origins get 403
+  const atlasPreflight = await fetch(`${base}/api/mumro/article-metrics`, {
+    method: "OPTIONS",
+    headers: { Origin: "https://atlas.swiadek-dziejow.pl" },
+  });
+  assert.equal(atlasPreflight.status, 204);
+  assert.equal(atlasPreflight.headers.get("access-control-allow-origin"), "https://atlas.swiadek-dziejow.pl");
+
+  const evilOriginPost = await fetch(`${base}/api/mumro/article-metrics`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: "https://evil.example" },
+    body: JSON.stringify({ host: "swiadek-dziejow.pl", event_type: "pageview", path: "/" }),
+  });
+  assert.equal(evilOriginPost.status, 403);
+  assert.equal(evilOriginPost.headers.get("access-control-allow-origin"), null);
+
+  // 4) Bot User-Agent is ignored cleanly (202) without incrementing counters
+  const botPost = await fetch(`${base}/api/mumro/article-metrics`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (compatible; Googlebot/2.1)" },
+    body: JSON.stringify({ host: "swiadek-dziejow.pl", event_type: "pageview", path: "/" }),
+  });
+  assert.equal(botPost.status, 202);
+  assert.deepEqual(await botPost.json(), { ok: true, ignored: "bot" });
+
+  // 5) Strict 422 / 413 validation against PII fields, unknown goals, email chars & oversized bodies
+  for (const invalidBody of [
+    { host: "swiadek-dziejow.pl", event_type: "pageview", path: "/", ip: "1.2.3.4" },
+    { host: "swiadek-dziejow.pl", event_type: "pageview", path: "/user@example.com" },
+    { host: "evil.example", event_type: "pageview", path: "/" },
+    { host: "swiadek-dziejow.pl", event_type: "conversion", goal: "not_in_allowlist", path: "/" },
+    { host: "swiadek-dziejow.pl", event_type: "pageview", goal: "article_read_complete", path: "/" },
+    { host: "swiadek-dziejow.pl", event_type: "pageview", path: "/../etc/passwd" },
+  ]) {
+    const res = await fetch(`${base}/api/mumro/article-metrics`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 Chrome/131.0" },
+      body: JSON.stringify(invalidBody),
+    });
+    assert.equal(res.status, 422);
+  }
+
+  const oversizedRes = await fetch(`${base}/api/mumro/article-metrics`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 Chrome/131.0" },
+    body: JSON.stringify({ host: "swiadek-dziejow.pl", event_type: "pageview", path: `/${"a".repeat(5000)}` }),
+  });
+  assert.equal(oversizedRes.status, 413);
+
+  // 6) 65 concurrent POSTs across swiadek-dziejow.pl and atlas.swiadek-dziejow.pl lose zero events
+  const concurrentEvents = [
+    ...Array.from({ length: 25 }, () => ({
+      origin: "https://swiadek-dziejow.pl",
+      body: {
+        host: "swiadek-dziejow.pl",
+        event_type: "pageview",
+        path: "/artykuly-historyczne/ii-eskadra-pacyfiku-bitwa-pod-cuszima-1904-1905",
+        slug: "ii-eskadra-pacyfiku-bitwa-pod-cuszima-1904-1905",
+        utm_source: "youtube",
+      },
+    })),
+    ...Array.from({ length: 15 }, () => ({
+      origin: "https://swiadek-dziejow.pl",
+      body: {
+        host: "swiadek-dziejow.pl",
+        event_type: "conversion",
+        goal: "video_embed_play_intent",
+        path: "/artykuly-historyczne/ii-eskadra-pacyfiku-bitwa-pod-cuszima-1904-1905",
+        slug: "ii-eskadra-pacyfiku-bitwa-pod-cuszima-1904-1905",
+        video_id: "Bd5HwWzBNY0",
+        placement: "embed_facade",
+      },
+    })),
+    ...Array.from({ length: 10 }, () => ({
+      origin: "https://swiadek-dziejow.pl",
+      body: {
+        host: "swiadek-dziejow.pl",
+        event_type: "conversion",
+        goal: "outbound_youtube_click",
+        path: "/artykuly-historyczne/5-najbardziej-pechowych-miejsc-na-swiecie",
+        slug: "5-najbardziej-pechowych-miejsc-na-swiecie",
+        video_id: "YEE7k9hQVOI",
+        placement: "home_films",
+      },
+    })),
+    ...Array.from({ length: 15 }, () => ({
+      origin: "https://atlas.swiadek-dziejow.pl",
+      body: {
+        host: "atlas.swiadek-dziejow.pl",
+        event_type: "conversion",
+        goal: "atlas_explore_engage",
+        path: "/",
+        placement: "globe_pin",
+      },
+    })),
+  ];
+
+  const postResults = await Promise.all(
+    concurrentEvents.map((ev) =>
+      fetch(`${base}/api/mumro/article-metrics`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: ev.origin,
+          "User-Agent": "Mozilla/5.0 Chrome/131.0",
+        },
+        body: JSON.stringify(ev.body),
+      }),
+    ),
+  );
+  for (const res of postResults) {
+    assert.equal(res.status, 202);
+  }
+
+  const finalRollup = await (
+    await fetch(`${base}/api/mumro/article-metrics`, {
+      headers: { Authorization: "Bearer test-only-secret" },
+    })
+  ).json();
+
+  const mainHost = finalRollup.hosts["swiadek-dziejow.pl"];
+  const atlasHost = finalRollup.hosts["atlas.swiadek-dziejow.pl"];
+  assert.equal(mainHost.pageviews, 25);
+  assert.equal(mainHost.conversions, 25);
+  assert.equal(mainHost.goals.video_embed_play_intent, 15);
+  assert.equal(mainHost.goals.outbound_youtube_click, 10);
+  assert.equal(mainHost.by_utm_source.youtube, 25);
+  assert.equal(mainHost.by_video.Bd5HwWzBNY0.video_embed_play_intent, 15);
+  assert.equal(mainHost.by_video.YEE7k9hQVOI.outbound_youtube_click, 10);
+  assert.equal(
+    mainHost.by_article["ii-eskadra-pacyfiku-bitwa-pod-cuszima-1904-1905"].videos.Bd5HwWzBNY0.video_embed_play_intent,
+    15,
+  );
+  assert.equal(atlasHost.pageviews, 0);
+  assert.equal(atlasHost.conversions, 15);
+  assert.equal(atlasHost.goals.atlas_explore_engage, 15);
+
+  const dirEntries = await fs.readdir(dataDir);
+  assert.deepEqual(
+    dirEntries.filter((name) => name.endsWith(".tmp") || name.endsWith(".lock")),
+    [],
+    "No leftover .tmp or .lock files allowed after concurrent metrics writes",
+  );
 });

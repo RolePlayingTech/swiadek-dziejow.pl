@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <sitemap><loc>https://swiadek-dziejow.pl/sitemap-pages.xml</loc></sitemap>
-  <sitemap><loc>https://swiadek-dziejow.pl/historia-polski/sitemap-historia-polski.xml</loc></sitemap>
-  <sitemap><loc>https://swiadek-dziejow.pl/artykuly-historyczne/sitemap.xml</loc></sitemap>
+  <sitemap><loc>https://swiadek-dziejow.pl/sitemap-pages.xml</loc><lastmod>2026-12-01</lastmod></sitemap>
+  <sitemap><loc>https://swiadek-dziejow.pl/historia-polski/sitemap-historia-polski.xml</loc><lastmod>2026-12-01</lastmod></sitemap>
+  <sitemap><loc>https://swiadek-dziejow.pl/artykuly-historyczne/sitemap.xml</loc><lastmod>2026-12-01</lastmod></sitemap>
 </sitemapindex>

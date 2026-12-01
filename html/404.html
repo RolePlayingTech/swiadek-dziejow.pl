@@ -4,33 +4,121 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <title>Nie znaleziono strony - Świadek Dziejów</title>
-  <script async src="https://app.mumro.io/api/website-analytics/script.js?p=wa_DRu7oiXMoXiW117JsnANN4fb"></script>
-  <style>
-    body { font: 1.125rem/1.6 system-ui, sans-serif; background: #08070a; color: #f7ecdb; margin: 0; }
-    main { max-width: 42rem; margin: 10vh auto 0; padding: 1.5rem; }
-    h1 { line-height: 1.15; }
-    a { color: #f4c778; text-underline-offset: .2em; }
-    ul { padding-left: 1.25rem; }
-    li { margin: .45rem 0; }
-  </style>
+  <meta name="theme-color" content="#08070a">
+  <title>Nie znaleziono strony (404) – Świadek Dziejów</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <script>document.documentElement.classList.add("js-nav");</script>
+  <link rel="stylesheet" href="/assets/fonts.css?v=75203cbb7a14">
+  <link rel="stylesheet" href="/assets/home.css?v=20261201b">
+  <script defer src="/assets/home.js?v=870a498c03cf"></script>
 </head>
 <body>
-  <main>
-    <p>404 · Świadek Dziejów</p>
-    <h1>Nie znaleziono strony</h1>
-    <p>Sprawdź adres lub wybierz materiał z ekosystemu Świadka Dziejów:</p>
-    <ul>
-      <li><a href="/">Strona główna</a></li>
-      <li><a href="/artykuly-historyczne">Artykuły historyczne</a></li>
-      <li><a href="/historia-polski/">Historia Polski (22 rozdziały)</a></li>
-      <li><a href="https://atlas.swiadek-dziejow.pl" target="_blank" rel="noopener noreferrer">Atlas świata</a></li>
-      <li><a href="/historia-technologii">Historia technologii</a></li>
-      <li><a href="/milionerzy-1923">Milionerzy bez chleba (1923)</a></li>
-      <li><a href="/wielki-trebusz">Wielki Trebusz 3D</a></li>
-      <li><a href="/warsztat-historyczny">Warsztat czytania źródeł</a></li>
-      <li><a href="/o-projekcie">O projekcie i autorze</a></li>
-    </ul>
+  <a class="skip-link" href="#main">Przejdź do treści</a>
+  <header class="site-header" id="siteHeader">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">SD</span>
+      <span class="brand-name">Świadek Dziejów</span>
+    </a>
+    <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="navLinks" aria-label="Otwórz menu"><span></span></button>
+    <nav class="nav-links" id="navLinks" aria-label="Główna nawigacja">
+      <a href="/artykuly-historyczne">Artykuły</a>
+      <a href="/historia-polski/">Historia Polski</a>
+      <a href="https://atlas.swiadek-dziejow.pl" target="_blank" rel="noopener noreferrer">Atlas</a>
+      <a href="/historia-technologii">Technologia</a>
+      <a href="/milionerzy-1923">Milionerzy 1923</a>
+      <a href="/wielki-trebusz">Wielki Trebusz</a>
+      <a href="/warsztat-historyczny">Warsztat</a>
+      <a href="/o-projekcie">O projekcie</a>
+      <a class="nav-cta" href="https://www.youtube.com/@swiadek_dziejow" target="_blank" rel="noopener noreferrer">YouTube</a>
+    </nav>
+  </header>
+
+  <main id="main" class="document wrap">
+    <header class="document-head">
+      <p class="kicker">404 · Świadek Dziejów</p>
+      <h1>Nie znaleziono <span class="text-gradient">strony</span></h1>
+      <p class="document-lead">Ten adres nie istnieje albo materiał został przeniesiony. Wybierz jedną z głównych ścieżek ekosystemu Świadka Dziejów:</p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="/">Wróć na stronę główną <span class="arrow" aria-hidden="true">→</span></a>
+        <a class="btn" href="/artykuly-historyczne">Przeglądaj artykuły</a>
+        <a class="btn" href="https://www.youtube.com/@swiadek_dziejow" target="_blank" rel="noopener noreferrer">Kanał YouTube</a>
+      </div>
+    </header>
+
+    <section class="document-section" aria-labelledby="recoveryTitle">
+      <h2 id="recoveryTitle">Odkrywaj materiały i aplikacje</h2>
+      <div class="articles-grid">
+        <a class="article-card" href="/historia-polski/">
+          <h3>Historia Polski (22 rozdziały)</h3>
+          <p>Interaktywna podróż od czasów przed chrztem w 966 roku po narodziny III Rzeczypospolitej.</p>
+          <span class="a-go" aria-hidden="true">→</span>
+        </a>
+        <a class="article-card" href="https://atlas.swiadek-dziejow.pl" target="_blank" rel="noopener noreferrer">
+          <h3>Atlas Świadka Dziejów</h3>
+          <p>Wydarzenia historyczne na interaktywnej kuli ziemskiej 3D z wyszukiwarką i filtrami epok.</p>
+          <span class="a-go" aria-hidden="true">→</span>
+        </a>
+        <a class="article-card" href="/historia-technologii">
+          <h3>Historia technologii</h3>
+          <p>Od kamiennych narzędzi, druku i silnika parowego po komputery oraz sztuczną inteligencję.</p>
+          <span class="a-go" aria-hidden="true">→</span>
+        </a>
+        <a class="article-card" href="/milionerzy-1923">
+          <h3>Milionerzy bez chleba (1923)</h3>
+          <p>Symulacja hiperinflacji marki polskiej i reformy walutowej Władysława Grabskiego.</p>
+          <span class="a-go" aria-hidden="true">→</span>
+        </a>
+        <a class="article-card" href="/wielki-trebusz">
+          <h3>Wielki Trebusz 3D</h3>
+          <p>Interaktywny eksponat średniowiecznej machiny oblężniczej z symulacją balistyki.</p>
+          <span class="a-go" aria-hidden="true">→</span>
+        </a>
+        <a class="article-card" href="/warsztat-historyczny">
+          <h3>Warsztat czytania źródeł</h3>
+          <p>Czterokrokowe ćwiczenie krytycznej analizy źródeł historycznych na przykładzie Biskupina.</p>
+          <span class="a-go" aria-hidden="true">→</span>
+        </a>
+      </div>
+    </section>
   </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div class="footer-top">
+        <div class="footer-brand">
+          <h3>Świadek Dziejów</h3>
+          <p>Historia opowiedziana z perspektywy kogoś, kto tam był.</p>
+          <div class="footer-social">
+            <a href="https://www.youtube.com/@swiadek_dziejow" target="_blank" rel="noopener noreferrer" aria-label="YouTube"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31 31 0 0 0 0 12a31 31 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31 31 0 0 0 24 12a31 31 0 0 0-.5-5.8zM9.5 15.5v-7l6.3 3.5-6.3 3.5z"/></svg></a>
+            <a href="https://www.instagram.com/swiadek_dziejow/" target="_blank" rel="noopener noreferrer" aria-label="Instagram"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="5.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="17.6" cy="6.4" r="1.3" fill="currentColor" stroke="none"/></svg></a>
+            <a href="https://www.facebook.com/profile.php?id=61588448017737" target="_blank" rel="noopener noreferrer" aria-label="Facebook"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M22 12a10 10 0 1 0-11.6 9.9v-7H7.9V12h2.5V9.8c0-2.5 1.5-3.9 3.8-3.9 1.1 0 2.2.2 2.2.2v2.5h-1.3c-1.2 0-1.6.8-1.6 1.6V12h2.8l-.4 2.9h-2.4v7A10 10 0 0 0 22 12z"/></svg></a>
+          </div>
+        </div>
+        <nav class="footer-nav" aria-label="Stopka">
+          <div class="footer-col">
+            <h4>Aplikacje i mapy</h4>
+            <a href="/historia-polski/">Historia Polski</a>
+            <a href="https://atlas.swiadek-dziejow.pl" target="_blank" rel="noopener noreferrer">Atlas świata</a>
+            <a href="/historia-technologii">Historia technologii</a>
+            <a href="/milionerzy-1923">Milionerzy bez chleba (1923)</a>
+            <a href="/wielki-trebusz">Wielki Trebusz 3D</a>
+          </div>
+          <div class="footer-col">
+            <h4>Czytaj i ćwicz</h4>
+            <a href="/artykuly-historyczne">Artykuły historyczne</a>
+            <a href="/warsztat-historyczny">Warsztat historyczny</a>
+            <a href="/o-projekcie">O projekcie i autorze</a>
+            <a href="/">Strona główna</a>
+          </div>
+          <div class="footer-col">
+            <h4>Obserwuj</h4>
+            <a href="https://www.youtube.com/@swiadek_dziejow" target="_blank" rel="noopener noreferrer">YouTube (@swiadek_dziejow)</a>
+            <a href="/artykuly-historyczne/feed.xml">Kanał RSS</a>
+          </div>
+        </nav>
+      </div>
+      <div class="footer-meta">© <span id="year">2026</span> Świadek Dziejów · Grzegorz Stuczyński / roleplayinglife</div>
+    </div>
+  </footer>
 </body>
 </html>
