@@ -47,9 +47,17 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
     // Verify no foreign chatbot widget script is present
     await expect(page.locator('script[src*="chatbot/widget.js"]')).toHaveCount(0);
 
+    // Verify unified 01..07 kickers, interactive experience thumbnails, and pre-rendered article dates
+    await expect(page.locator(".eyebrow .num")).toHaveCount(7);
+    await expect(page.locator(".experience-card")).toHaveCount(2);
+    await expect(page.locator("#articlesGrid .article-card .a-date")).toHaveCount(3);
+
     if (isMobile) {
       const toggle = page.locator(".nav-toggle");
       await expect(toggle).toBeVisible();
+      const box = await toggle.boundingBox();
+      expect(Math.round(box?.width || 0)).toBeGreaterThanOrEqual(44);
+      expect(Math.round(box?.height || 0)).toBeGreaterThanOrEqual(44);
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-expanded", "true");
       await page.keyboard.press("Escape");
@@ -67,9 +75,12 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
     expect(resp?.status()).toBe(200);
     await expect(page.locator("h1")).toHaveText("Artykuły historyczne");
 
-    // Live instant client-side search filter
+    // Live instant client-side search filter + 16:9 cover thumbnails
+    await expect(page.locator(".featured-media img")).toHaveAttribute("loading", "lazy");
+    expect(await page.locator(".card-media img").count()).toBeGreaterThanOrEqual(1);
     const searchInput = page.locator("#articleSearch");
     await expect(searchInput).toBeVisible();
+    await expect(searchInput).toHaveAttribute("placeholder", "Szukaj epoki lub tematu…");
     await searchInput.fill("Enigmy");
     await expect(page.locator("#filterStatus")).toContainText("Pasujące artykuły: 1");
 
@@ -80,6 +91,8 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
 
     if (isMobile) {
       await page.goto("/artykuly-historyczne");
+      const tagHeight = await page.evaluate(() => Math.round(document.querySelector(".filter-tags .tag").getBoundingClientRect().height));
+      expect(tagHeight).toBeGreaterThanOrEqual(44);
       const headerHeight = await page.evaluate(() => Math.round(document.querySelector(".site-header-inner").getBoundingClientRect().height));
       expect(headerHeight).toBeLessThanOrEqual(72);
 
@@ -201,6 +214,23 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
     expect(hpSitemap.status()).toBe(200);
     expect(await hpSitemap.text()).toContain("https://swiadek-dziejow.pl/historia-polski/potop/");
 
+    // Static Historia Technologii HTTP contracts
+    const techHub = await request.get("/historia-technologii", { maxRedirects: 0 });
+    expect(techHub.status()).toBe(200);
+    const techRedir = await request.get("/historia-technologii/", { maxRedirects: 0 });
+    expect(techRedir.status()).toBe(301);
+    expect(techRedir.headers()["location"]).toBe("/historia-technologii");
+    const techEpoch = await request.get("/historia-technologii/era-atomowa-i-kosmiczna", { maxRedirects: 0 });
+    expect(techEpoch.status()).toBe(200);
+    const techSitemap = await request.get("/historia-technologii/sitemap.xml");
+    expect(techSitemap.status()).toBe(200);
+    expect(await techSitemap.text()).toContain("https://swiadek-dziejow.pl/historia-technologii/era-atomowa-i-kosmiczna");
+    const tech404 = await request.get("/historia-technologii/nieistnieje-404", { maxRedirects: 0 });
+    expect(tech404.status()).toBe(404);
+    const tech404Html = await tech404.text();
+    expect(tech404Html).toContain("noindex");
+    expect(tech404Html).not.toContain('rel="canonical"');
+
     const notFound = await request.get("/nie-ma-takiej-strony-404");
     expect(notFound.status()).toBe(404);
     expect(await notFound.text()).toContain("noindex");
@@ -221,6 +251,8 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
       "/artykuly-historyczne/pol-pot-i-kambodza",
       "/artykuly-historyczne/ii-eskadra-pacyfiku-bitwa-pod-cuszima-1904-1905",
       "/artykuly-historyczne/5-najbardziej-pechowych-miejsc-na-swiecie",
+      "/historia-technologii",
+      "/historia-technologii/era-atomowa-i-kosmiczna",
     ]) {
       await page.goto(route, { waitUntil: "networkidle" });
       await page.evaluate(() => {

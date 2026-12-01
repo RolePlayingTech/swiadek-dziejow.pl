@@ -1,7 +1,7 @@
 {
   "project": "swiadek-dziejow-historia-polski",
-  "sourceCommit": "0f82eb55ef22ce4d8df3859a4c10f08b8addf71d",
-  "builtAt": "2026-12-01T14:58:43.318Z",
+  "sourceCommit": "bd81f50aad84991172c41e88b55409acef56739d",
+  "builtAt": "2026-12-01T19:38:08.294Z",
   "basePath": "/historia-polski",
   "routesCount": 23,
   "routes": [
@@ -30,10 +30,10 @@
     "/historia-polski/iii-rp/"
   ],
   "assetsSummary": {
-    "presentLocalAssets": 122,
-    "totalLocalBytes": 13587661,
-    "totalLocalMB": 12.96,
-    "externalEmbeds": 5,
+    "presentLocalAssets": 146,
+    "totalLocalBytes": 16689567,
+    "totalLocalMB": 15.92,
+    "externalEmbeds": 13,
     "plannedUnrecordedAudioDisabledInUI": 22
   }
 }

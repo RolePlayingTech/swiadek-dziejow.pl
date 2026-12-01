@@ -6,7 +6,7 @@ const LEGACY_FIGURES = new Map([
   ["zapomniani-pogromcy-enigmy-jak-trzej-polacy-zamali-szyfr-ktory-mia-byc-nie-do-zamania", {
     original: "https://swiadek-dziejow.pl/assets/enigma.png",
     src: "/assets/enigma.webp",
-    dimensions: [1254, 1254],
+    dimensions: [860, 860],
     alt: "Plansza edukacyjna o złamaniu szyfru Enigmy przez Mariana Rejewskiego, Jerzego Różyckiego i Henryka Zygalskiego",
     figcaption: "Infografika podsumowująca zasadę działania Enigmy oraz przełom dokonany przez polskich kryptologów: Mariana Rejewskiego, Jerzego Różyckiego i Henryka Zygalskiego.",
     socialImage: "/assets/articles/enigma-social.jpg",
