@@ -229,6 +229,12 @@ function firstImageSrc(html) {
   return /^(https?:\/\/|\/(?!\/))/i.test(src) ? src : "";
 }
 
+function resolveCardCover(article) {
+  const media = articleMedia(article);
+  const candidate = media.image || firstImageSrc(sanitizeHtml(media.html)) || SITE_IMAGE;
+  return sanitizeUrl(candidate, { allowHttp: false, allowSafeDataImage: false }) || SITE_IMAGE;
+}
+
 function absoluteUrl(url) {
   const safe = sanitizeUrl(url, { allowHttp: false, allowSafeDataImage: false });
   if (!safe) return "";
@@ -1624,7 +1630,7 @@ function pageShell({
   <link rel="alternate" type="application/rss+xml" title="Świadek Dziejów – artykuły" href="${BASE_URL}${ARTICLES_PATH}/feed.xml">
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="stylesheet" href="/assets/fonts.css?v=75203cbb7a14">
-  <link rel="stylesheet" href="/assets/articles.css?v=20261201b">${analyticsTags}
+  <link rel="stylesheet" href="/assets/articles.css?v=20261201c">${analyticsTags}
   ${extraHead}
 </head>
 <body class="${escapeAttr(bodyClass)}">
@@ -1678,8 +1684,10 @@ ${body}
           <a href="/">Strona główna</a>
         </div>
         <div class="footer-col">
-          <p class="footer-heading">Kanały</p>
+          <p class="footer-heading">Obserwuj</p>
           <a href="https://www.youtube.com/@swiadek_dziejow" target="_blank" rel="noopener noreferrer">YouTube (@swiadek_dziejow)</a>
+          <a href="https://www.instagram.com/swiadek_dziejow/" target="_blank" rel="noopener noreferrer">Instagram</a>
+          <a href="https://www.facebook.com/profile.php?id=61588448017737" target="_blank" rel="noopener noreferrer">Facebook</a>
           <a href="${ARTICLES_PATH}/feed.xml">Kanał RSS artykułów</a>
         </div>
       </nav>
@@ -1732,7 +1740,7 @@ function renderIndex(articles, queryParams = new URLSearchParams()) {
     ? `<section class="wrap filter-section" aria-label="Wyszukiwanie i filtrowanie artykułów">
   <form class="articles-filter" method="get" action="${ARTICLES_PATH}" role="search">
     <label class="sr-only" for="articleSearch">Szukaj w artykułach</label>
-    <input id="articleSearch" class="filter-input" type="search" name="q" value="${escapeAttr(rawQuery)}" placeholder="Szukaj tematu, postaci lub epoki…" autocomplete="off">
+    <input id="articleSearch" class="filter-input" type="search" name="q" value="${escapeAttr(rawQuery)}" placeholder="Szukaj epoki lub tematu…" autocomplete="off">
     ${rawTag ? `<input type="hidden" name="tag" value="${escapeAttr(rawTag)}">` : ""}
     <button class="filter-submit" type="submit">Szukaj</button>
     ${hasFilter ? `<a class="filter-reset" href="${ARTICLES_PATH}">Wyczyść filtr</a>` : ""}
@@ -1766,8 +1774,12 @@ function renderIndex(articles, queryParams = new URLSearchParams()) {
   const rest = showFeatured ? filtered.slice(1) : filtered;
 
   const featuredTags = featured ? extractTags(featured).map((t) => t.toLowerCase()).join("|") : "";
+  const featuredCover = featured ? resolveCardCover(featured) : "";
   const featuredBlock = featured
     ? `<a class="featured-card" href="${ARTICLES_PATH}/${encodeURIComponent(featured.slug)}" data-article-item data-tags="${escapeAttr(featuredTags)}" data-search="${escapeAttr(`${featured.title} ${featured.excerpt || ""} ${featuredTags}`.toLowerCase())}">
+  <div class="featured-media">
+    <img src="${escapeAttr(featuredCover)}" alt="" width="1200" height="630" loading="lazy" decoding="async">
+  </div>
   <div class="featured-body">
     <span class="featured-flag">Najnowszy artykuł</span>
     <h2>${escapeHtml(featured.title)}</h2>
@@ -1785,15 +1797,21 @@ function renderIndex(articles, queryParams = new URLSearchParams()) {
     ? rest
         .map((article) => {
           const itemTags = extractTags(article).map((t) => t.toLowerCase()).join("|");
+          const coverSrc = resolveCardCover(article);
           return `<a class="card" href="${ARTICLES_PATH}/${encodeURIComponent(article.slug)}" data-article-item data-tags="${escapeAttr(itemTags)}" data-search="${escapeAttr(`${article.title} ${article.excerpt || ""} ${itemTags}`.toLowerCase())}">
-  <div class="card-meta">
-    <span class="date">${escapeHtml(formatDate(articleDate(article)))}</span>
-    <span class="dot" aria-hidden="true"></span>
-    <span>${escapeHtml(readingLabel(article))}</span>
+  <div class="card-media">
+    <img src="${escapeAttr(coverSrc)}" alt="" width="1200" height="630" loading="lazy" decoding="async">
   </div>
-  <h3>${escapeHtml(article.title)}</h3>
-  <p>${escapeHtml(article.excerpt || "Przeczytaj artykuł historyczny opublikowany przez Świadka Dziejów.")}</p>
-  <span class="card-go" aria-hidden="true">→</span>
+  <div class="card-body">
+    <div class="card-meta">
+      <span class="date">${escapeHtml(formatDate(articleDate(article)))}</span>
+      <span class="dot" aria-hidden="true"></span>
+      <span>${escapeHtml(readingLabel(article))}</span>
+    </div>
+    <h3>${escapeHtml(article.title)}</h3>
+    <p>${escapeHtml(article.excerpt || "Przeczytaj artykuł historyczny opublikowany przez Świadka Dziejów.")}</p>
+    <span class="card-go" aria-hidden="true">→</span>
+  </div>
 </a>`;
         })
         .join("\n")

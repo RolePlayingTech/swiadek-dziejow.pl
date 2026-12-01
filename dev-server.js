@@ -98,18 +98,44 @@ async function serveStatic(req, res) {
     return;
   }
 
+  const reqUrl = req.url || "/";
+  const qIdx = reqUrl.indexOf("?");
+  const reqPathname = qIdx === -1 ? reqUrl : reqUrl.slice(0, qIdx);
+  const reqSearch = qIdx === -1 ? "" : reqUrl.slice(qIdx);
+
+  // Mirror Nginx canonical static routing for /historia-technologii (no trailing slash).
+  if (reqPathname === "/historia-technologii") {
+    target = path.join(ROOT, "historia-technologii", "index.html");
+  } else if (/^\/historia-technologii\/404(?:\.html|\/)?$/.test(reqPathname)) {
+    target = "";
+  } else if (reqPathname.startsWith("/historia-technologii/")) {
+    const slugTrailMatch = reqPathname.match(/^\/historia-technologii\/([a-z0-9-]+)(?:\.html|\/|\/index\.html)$/);
+    if (slugTrailMatch) {
+      const candidateHtml = path.join(ROOT, "historia-technologii", `${slugTrailMatch[1]}.html`);
+      if (fs.existsSync(candidateHtml)) {
+        res.writeHead(301, { Location: `/historia-technologii/${slugTrailMatch[1]}${reqSearch}` }).end();
+        return;
+      }
+    }
+    const cleanMatch = reqPathname.match(/^\/historia-technologii\/([a-z0-9-]+)$/);
+    if (cleanMatch) {
+      const candidateHtml = path.join(ROOT, "historia-technologii", `${cleanMatch[1]}.html`);
+      if (fs.existsSync(candidateHtml)) {
+        target = candidateHtml;
+      }
+    }
+  }
+
   let stat = null;
-  try {
-    stat = await fsp.stat(target);
-  } catch {
-    /* fall through to .html / 404 below */
+  if (target) {
+    try {
+      stat = await fsp.stat(target);
+    } catch {
+      /* fall through to .html / 404 below */
+    }
   }
 
   if (stat && stat.isDirectory()) {
-    const reqUrl = req.url || "/";
-    const qIdx = reqUrl.indexOf("?");
-    const reqPathname = qIdx === -1 ? reqUrl : reqUrl.slice(0, qIdx);
-    const reqSearch = qIdx === -1 ? "" : reqUrl.slice(qIdx);
     if (!reqPathname.endsWith("/")) {
       res.writeHead(301, { Location: `${reqPathname}/${reqSearch}` }).end();
       return;
@@ -123,7 +149,7 @@ async function serveStatic(req, res) {
   }
 
   // Try appending .html for extensionless routes.
-  if (!stat && !path.extname(target)) {
+  if (!stat && target && !path.extname(target)) {
     try {
       const asHtml = `${target}.html`;
       stat = await fsp.stat(asHtml);
@@ -134,7 +160,11 @@ async function serveStatic(req, res) {
   }
 
   if (!stat || !stat.isFile()) {
-    const notFound = path.join(ROOT, "404.html");
+    const techNotFound = path.join(ROOT, "historia-technologii", "404.html");
+    const notFound =
+      reqPathname.startsWith("/historia-technologii/") && fs.existsSync(techNotFound)
+        ? techNotFound
+        : path.join(ROOT, "404.html");
     const errorHeaders = {
       "Content-Type": MIME[".html"],
       "X-Content-Type-Options": "nosniff",
@@ -167,6 +197,10 @@ const CANONICAL_REDIRECTS = new Map([
   ["/index.html", "/"],
   ["/historia-polski", "/historia-polski/"],
   ["/historia-polski/index.html", "/historia-polski/"],
+  ["/historia-technologii/", "/historia-technologii"],
+  ["/historia-technologii/index.html", "/historia-technologii"],
+  ["/os-czasu", "/historia-polski/"],
+  ["/os-czasu/", "/historia-polski/"],
   ["/o-projekcie.html", "/o-projekcie"],
   ["/o-projekcie/", "/o-projekcie"],
   ["/warsztat-historyczny.html", "/warsztat-historyczny"],

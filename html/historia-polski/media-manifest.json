@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "chaptersCount": 22,
   "routes": [
     "/historia-polski/",
@@ -27,10 +27,10 @@
     "/historia-polski/iii-rp/"
   ],
   "summary": {
-    "presentLocalAssets": 122,
-    "totalLocalBytes": 13587661,
-    "totalLocalMB": 12.96,
-    "externalEmbeds": 5,
+    "presentLocalAssets": 146,
+    "totalLocalBytes": 16689567,
+    "totalLocalMB": 15.92,
+    "externalEmbeds": 13,
     "plannedUnrecordedAudioDisabledInUI": 22
   },
   "assets": [
@@ -51,8 +51,8 @@
     },
     {
       "path": "/images/bg/grunwald.webp",
-      "bytes": 178396,
-      "sha256": "9244e6163e6064831b3bd042c6b64d8e005de09153982eeb7dbae1472808aca9"
+      "bytes": 231916,
+      "sha256": "99d39c12bed63ce1efc1537761e6da9a7bba765003ccb44b1cf51390a13af9a6"
     },
     {
       "path": "/images/bg/hold-ruski.webp",
@@ -106,8 +106,8 @@
     },
     {
       "path": "/images/bg/przed-chrztem.webp",
-      "bytes": 120194,
-      "sha256": "c9a4f6b04817100ea13d3090c3bdf781362e1e73472d9e3e65321a1e289a1ea2"
+      "bytes": 184348,
+      "sha256": "b9aef528d470625ed65353dde31b09133bd12525c25f32ad68c96657292652d8"
     },
     {
       "path": "/images/bg/romantyzm.webp",
@@ -551,8 +551,8 @@
     },
     {
       "path": "/images/fg/przed-chrztem.webp",
-      "bytes": 68618,
-      "sha256": "a7c37cdab3e19e2b7a62f1c5db6fe8b13693bff341df6929788ff2601895c5dd"
+      "bytes": 137854,
+      "sha256": "b52d6fd083ce619a570f7dbb839c5b4296796e87049d4b74a5d64c8d2cbbba80"
     },
     {
       "path": "/images/fg/romantyzm.webp",
@@ -588,6 +588,126 @@
       "path": "/images/fg/zmierzch.webp",
       "bytes": 48616,
       "sha256": "0efeb37493be49e132dbff91a7a914c4064b43172d622f520b4edc3d57d6c365"
+    },
+    {
+      "path": "/images/grain-tile.png",
+      "bytes": 6082,
+      "sha256": "ab1c42d355eb2d26e72c797647cedc986d9ec52892e9e9d764a3a36e1e51d3da"
+    },
+    {
+      "path": "/images/og/chocim.jpg",
+      "bytes": 130660,
+      "sha256": "dfee1f1a6864878ebb41ae35374d78654c9e498cb5ba3c4756527fe1c7cbef2a"
+    },
+    {
+      "path": "/images/og/chrobry.jpg",
+      "bytes": 116241,
+      "sha256": "e64b446a8cd4aada0bf6d7af0bb8871df2f920980a06b74e8ceefffc428b1d73"
+    },
+    {
+      "path": "/images/og/enigma.jpg",
+      "bytes": 94495,
+      "sha256": "a8071bd53b48f9cdbcd20c723e3c38d8e819b8f35a40b2f8e18738a08d70ee29"
+    },
+    {
+      "path": "/images/og/grunwald.jpg",
+      "bytes": 172253,
+      "sha256": "494152945271e606d017a859d47f9ed43f3f45f70c0b17ece768bf318643d66a"
+    },
+    {
+      "path": "/images/og/historia-polski-og.jpg",
+      "bytes": 175860,
+      "sha256": "e815fa41743b4e1030ba96278b3983559150ec289a06fb3ee90b55d2de8f8691"
+    },
+    {
+      "path": "/images/og/hold-ruski.jpg",
+      "bytes": 67259,
+      "sha256": "0c867ba58e2b771f6b873b1172eae767f2639fd29fd421a2dcaa868763d9b57c"
+    },
+    {
+      "path": "/images/og/ii-wojna.jpg",
+      "bytes": 146143,
+      "sha256": "e28ca20f5bb76a0581a80ecce4567f94894c7af1e4c2c9ee6c22e46c2fb3c552"
+    },
+    {
+      "path": "/images/og/iii-rp.jpg",
+      "bytes": 123815,
+      "sha256": "eace885a9f950da4f269c05792320438c084b382665e01fc5e45ffcad799a1c4"
+    },
+    {
+      "path": "/images/og/kazimierz-wielki.jpg",
+      "bytes": 161390,
+      "sha256": "aef6cc58f41eef2232cb1cff1b03d5a2bd37d2fec270c7acd84f9dd5da34b4dd"
+    },
+    {
+      "path": "/images/og/legnica.jpg",
+      "bytes": 151713,
+      "sha256": "f8aaaf129b997ec67ba8e33220057486131c208693774115ebdc672d83050315"
+    },
+    {
+      "path": "/images/og/napoleon.jpg",
+      "bytes": 116345,
+      "sha256": "24949a8b3203786d20da351422570881659fb35906ac33771fccdd3d085569d6"
+    },
+    {
+      "path": "/images/og/niepodleglosc.jpg",
+      "bytes": 157805,
+      "sha256": "96c444784308da45e639d3f0ab5d221f427021949273ac164efd218f4cfcd543"
+    },
+    {
+      "path": "/images/og/poczatki.jpg",
+      "bytes": 97835,
+      "sha256": "ac56a163fe831ec6f987e6c87bdacf25b763bff84ae88da183ad3e370f9a63e0"
+    },
+    {
+      "path": "/images/og/potop.jpg",
+      "bytes": 72254,
+      "sha256": "33221f569143b801970205ad43809008844147647c5e826a2d98bc0f23d53d0a"
+    },
+    {
+      "path": "/images/og/prl.jpg",
+      "bytes": 105416,
+      "sha256": "0c580c2655a3ccef4fb6c9de437750fb9c544cc1b47b0a7cdb6af8c8fe9c8523"
+    },
+    {
+      "path": "/images/og/przed-chrztem.jpg",
+      "bytes": 111943,
+      "sha256": "d921d76fe81b42a864ed3b66938b2eaa4e811d50837794ddba6dcd7d48c8d414"
+    },
+    {
+      "path": "/images/og/romantyzm.jpg",
+      "bytes": 126565,
+      "sha256": "22606d84b87e6622da588467790a41859f9ce18aeb7d9990406bd27756c30116"
+    },
+    {
+      "path": "/images/og/rozbicie.jpg",
+      "bytes": 128404,
+      "sha256": "2fa8c93c2fb7807c1a9805a0fd884a08911012d1272b367dae3b4459e507f6ba"
+    },
+    {
+      "path": "/images/og/rozbiory.jpg",
+      "bytes": 120193,
+      "sha256": "67eb25ac72292abd43f4d22a7f01c967c4a91e5416985eb6860feb3e5bc577b0"
+    },
+    {
+      "path": "/images/og/solidarnosc.jpg",
+      "bytes": 116395,
+      "sha256": "7d0f6b2c8aea17c7de610ef5774d71cd90a0284e0f66dc674e9a540f2ac7b942"
+    },
+    {
+      "path": "/images/og/wiedenska.jpg",
+      "bytes": 161617,
+      "sha256": "f8cbbe69935576b6b29efebad21e8af479ee0b2d82fb38e277ef4f3161aeecb2"
+    },
+    {
+      "path": "/images/og/zloty-wiek.jpg",
+      "bytes": 112349,
+      "sha256": "d678333dea23cf53636669d3b0e77ce470fac3987bac169682a03f60e45d7df5"
+    },
+    {
+      "path": "/images/og/zmierzch.jpg",
+      "bytes": 141964,
+      "sha256": "8fa7b1b5aee50061bbceb6946051fdecf577a5221b370275c5e4f0cf92a8b6fb"
     },
     {
       "path": "/narrator/narrator-1025.webp",
@@ -657,9 +777,24 @@
       "url": "https://www.youtube.com/watch?v=_Yx6CI_yCI8"
     },
     {
+      "chapterId": "kazimierz-wielki",
+      "field": "youtubeId",
+      "url": "https://www.youtube.com/watch?v=sAvimujndDU"
+    },
+    {
+      "chapterId": "zloty-wiek",
+      "field": "youtubeId",
+      "url": "https://www.youtube.com/watch?v=micBTP53W08"
+    },
+    {
       "chapterId": "hold-ruski",
       "field": "videoSrc",
       "url": "https://www.instagram.com/reel/DSt-2E0CIlT/"
+    },
+    {
+      "chapterId": "hold-ruski",
+      "field": "youtubeId",
+      "url": "https://www.youtube.com/watch?v=Gh6Rc-sQXlE"
     },
     {
       "chapterId": "chocim",
@@ -667,9 +802,34 @@
       "url": "https://www.instagram.com/reel/DTpmDy0DSST/"
     },
     {
+      "chapterId": "potop",
+      "field": "youtubeId",
+      "url": "https://www.youtube.com/watch?v=Jgg6tbGuZdA"
+    },
+    {
+      "chapterId": "zmierzch",
+      "field": "youtubeId",
+      "url": "https://www.youtube.com/watch?v=XYUnFTYpx_k"
+    },
+    {
+      "chapterId": "rozbiory",
+      "field": "youtubeId",
+      "url": "https://www.youtube.com/watch?v=7DAdQi82F8c"
+    },
+    {
       "chapterId": "enigma",
       "field": "videoSrc",
       "url": "https://www.instagram.com/reel/DXdcE_kgBij/"
+    },
+    {
+      "chapterId": "enigma",
+      "field": "youtubeId",
+      "url": "https://www.youtube.com/watch?v=DEkShMN4F-A"
+    },
+    {
+      "chapterId": "iii-rp",
+      "field": "youtubeId",
+      "url": "https://www.youtube.com/watch?v=1q1moyxiDPg"
     }
   ]
 }

@@ -108,12 +108,19 @@ async function main() {
     assert(
       smIndex.includes("sitemap-pages.xml") &&
         smIndex.includes("/historia-polski/sitemap-historia-polski.xml") &&
+        smIndex.includes("/historia-technologii/sitemap.xml") &&
         smIndex.includes("/artykuly-historyczne/sitemap.xml"),
       "Invalid root sitemap.xml",
     );
 
     const smHp = await (await fetch(`${base}/historia-polski/sitemap-historia-polski.xml`)).text();
     assert(smHp.includes("<urlset") && smHp.includes("/historia-polski/potop/"), "Invalid sitemap-historia-polski.xml");
+
+    const smTech = await (await fetch(`${base}/historia-technologii/sitemap.xml`)).text();
+    assert(
+      smTech.includes("<urlset") && smTech.includes("/historia-technologii/era-atomowa-i-kosmiczna"),
+      "Invalid historia-technologii/sitemap.xml",
+    );
 
     const smArticles = await (await fetch(`${base}/artykuly-historyczne/sitemap.xml`)).text();
     assert(smArticles.includes("<urlset"), "Invalid articles sitemap.xml");
@@ -137,7 +144,28 @@ async function main() {
   }
 
   if (opts.checkUpstreams) {
-    for (const sat of ["/historia-technologii", "/milionerzy-1923", "/wielki-trebusz"]) {
+    for (const techRoute of ["/historia-technologii", "/historia-technologii/era-atomowa-i-kosmiczna"]) {
+      await check(`Static Historia Technologii ${techRoute} -> 200 + canonical`, async () => {
+        const resp = await fetch(`${base}${techRoute}`, { redirect: "manual" });
+        assert(resp.status === 200, `Expected 200 on ${techRoute}, got ${resp.status}`);
+        const html = await resp.text();
+        assert(html.includes('rel="canonical"'), `Missing canonical link on ${techRoute}`);
+      });
+    }
+    await check("Static Historia Technologii /historia-technologii/sitemap.xml -> 200", async () => {
+      const resp = await fetch(`${base}/historia-technologii/sitemap.xml`, { redirect: "manual" });
+      assert(resp.status === 200, `Expected 200 on /historia-technologii/sitemap.xml, got ${resp.status}`);
+      const xml = await resp.text();
+      assert(xml.includes("<urlset"), "Missing <urlset> in /historia-technologii/sitemap.xml");
+    });
+    await check("Static Historia Technologii /historia-technologii/nieistnieje-404 -> 404 + noindex, 0 canonical", async () => {
+      const resp = await fetch(`${base}/historia-technologii/nieistnieje-404`, { redirect: "manual" });
+      assert(resp.status === 404, `Expected 404 on /historia-technologii/nieistnieje-404, got ${resp.status}`);
+      const html = await resp.text();
+      assert(html.includes("noindex"), "Missing noindex on /historia-technologii/nieistnieje-404");
+      assert(!html.includes('rel="canonical"'), "/historia-technologii/nieistnieje-404 must not include canonical");
+    });
+    for (const sat of ["/milionerzy-1923", "/wielki-trebusz"]) {
       await check(`Upstream satellite ${sat} -> 200`, async () => {
         const resp = await fetch(`${base}${sat}`, { redirect: "manual" });
         assert(resp.status === 200, `Expected 200 on ${sat}, got ${resp.status}`);
