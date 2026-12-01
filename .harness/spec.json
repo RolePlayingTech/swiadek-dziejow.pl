@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "project": "swiadek-dziejow",
   "primary_repo": "RolePlayingTech/swiadek-dziejow.pl",
   "required_docs": [
@@ -9,21 +9,33 @@
     "docs/agent/handoff.md",
     "docs/agent/deployment.md",
     "docs/agent/security.md",
-    "docs/agent/testing.md"
+    "docs/agent/testing.md",
+    "docs/agent/hosting-benchmark.md"
   ],
   "required_scripts": [
     "scripts/backup-articles.mjs",
     "scripts/check-harness.mjs",
     "scripts/deploy.sh",
+    "scripts/deploy.test.mjs",
     "scripts/rollback.sh",
-    "scripts/smoke-test.mjs"
+    "scripts/smoke-test.mjs",
+    "scripts/ops/swiadek-backup.sh",
+    "scripts/ops/swiadek-healthcheck.sh",
+    "scripts/ops/swiadek-restore-drill.sh"
   ],
   "required_configs": [
     "deploy/nginx/swiadek-dziejow.pl.conf",
     "deploy/nginx/atlas.swiadek-dziejow.pl.conf",
     "deploy/nginx/snippets/swiadek-security-headers.conf",
     "deploy/nginx/snippets/swiadek-proxy-hide-sec.conf",
+    "deploy/nginx/snippets/swiadek-static-csp.conf",
     "deploy/systemd/swiadek-dziejow-articles.service",
+    "deploy/systemd/swiadek-milionerzy-1923.service",
+    "deploy/systemd/swiadek-wielki-trebusz.service",
+    "deploy/systemd/swiadek-backup.service",
+    "deploy/systemd/swiadek-backup.timer",
+    "deploy/systemd/swiadek-healthcheck.service",
+    "deploy/systemd/swiadek-healthcheck.timer",
     "articles-cms/fixtures/articles.seed.json"
   ],
   "repositories": [
@@ -51,10 +63,10 @@
     },
     {
       "name": "historia-technologii",
-      "repo": null,
-      "source_note": "Built from owner workstation C:\\repos\\swiadek-dziejow\\technologia (see Issue #21)",
-      "server_path": "/var/www/historia-technologii",
-      "runtime": "Next.js standalone on 127.0.0.1:3003 (systemd swiadek-historia-technologii.service)"
+      "repo": "RolePlayingTech/swiadek-dziejow-historia-technologii",
+      "visibility": "public",
+      "server_path": "/var/www/swiadek-dziejow.pl/html/historia-technologii",
+      "runtime": "Static export served by Nginx (replaces legacy standalone :3003)"
     },
     {
       "name": "swiadek-dziejow-milionerzy-1923",
@@ -71,6 +83,13 @@
       "server_path": "/var/www/swiadek-wielki-trebusz",
       "runtime": "Next.js + R3F standalone on 127.0.0.1:3007 (systemd swiadek-wielki-trebusz.service)",
       "persistent_data": "/var/lib/swiadek-wielki-trebusz"
+    },
+    {
+      "name": "swiadek-dziejow-backups",
+      "repo": "RolePlayingTech/swiadek-dziejow-backups",
+      "visibility": "private",
+      "server_path": "/var/lib/swiadek-offsite-backups",
+      "runtime": "AES-256-CBC PBKDF2 encrypted 3-2-1 offsite disaster recovery snapshots"
     }
   ],
   "commands": {

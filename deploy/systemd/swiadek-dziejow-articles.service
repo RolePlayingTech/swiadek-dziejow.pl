@@ -4,7 +4,7 @@ After=network.target
 
 [Service]
 Type=simple
-User=admin
+User=swiadek-cms
 Group=admin
 WorkingDirectory=/var/www/swiadek-dziejow.pl/articles-cms
 Environment=ARTICLES_DATA_DIR=/var/lib/swiadek-dziejow-articles
@@ -12,11 +12,17 @@ EnvironmentFile=/etc/swiadek-dziejow-articles.env
 ExecStart=/usr/bin/node /var/www/swiadek-dziejow.pl/articles-cms/server.js
 Restart=on-failure
 RestartSec=5
-UMask=0027
+UMask=0007
 NoNewPrivileges=true
 PrivateTmp=true
+PrivateDevices=true
 ProtectSystem=strict
-ProtectHome=read-only
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
 ReadWritePaths=/var/lib/swiadek-dziejow-articles
 MemoryMax=256M
 StandardOutput=journal

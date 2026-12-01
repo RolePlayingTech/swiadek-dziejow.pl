@@ -1,0 +1,36 @@
+[Unit]
+Description=Swiadek Dziejow - Milionerzy bez Chleba (1923-1924) Next.js App
+After=network.target
+
+[Service]
+Type=simple
+User=swiadek-milionerzy
+Group=admin
+WorkingDirectory=/var/www/swiadek-milionerzy-1923/.next/standalone
+Environment=NODE_ENV=production
+Environment=PORT=3006
+Environment=HOSTNAME=127.0.0.1
+Environment=NEXT_TELEMETRY_DISABLED=1
+Environment=LEDGER_DATA_DIR=/var/www/swiadek-milionerzy-1923/persistent-data
+EnvironmentFile=/etc/swiadek-milionerzy-1923.env
+UMask=0007
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/www/swiadek-milionerzy-1923/persistent-data
+MemoryMax=512M
+ExecStart=/usr/bin/node /var/www/swiadek-milionerzy-1923/.next/standalone/server.js
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
