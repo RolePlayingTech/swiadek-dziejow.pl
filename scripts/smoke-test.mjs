@@ -105,7 +105,15 @@ async function main() {
     assert(rss.includes("<rss"), "Invalid RSS XML");
 
     const smIndex = await (await fetch(`${base}/sitemap.xml`)).text();
-    assert(smIndex.includes("sitemap-pages.xml") && smIndex.includes("/artykuly-historyczne/sitemap.xml"), "Invalid root sitemap.xml");
+    assert(
+      smIndex.includes("sitemap-pages.xml") &&
+        smIndex.includes("/historia-polski/sitemap-historia-polski.xml") &&
+        smIndex.includes("/artykuly-historyczne/sitemap.xml"),
+      "Invalid root sitemap.xml",
+    );
+
+    const smHp = await (await fetch(`${base}/historia-polski/sitemap-historia-polski.xml`)).text();
+    assert(smHp.includes("<urlset") && smHp.includes("/historia-polski/potop/"), "Invalid sitemap-historia-polski.xml");
 
     const smArticles = await (await fetch(`${base}/artykuly-historyczne/sitemap.xml`)).text();
     assert(smArticles.includes("<urlset"), "Invalid articles sitemap.xml");

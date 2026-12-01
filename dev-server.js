@@ -106,6 +106,14 @@ async function serveStatic(req, res) {
   }
 
   if (stat && stat.isDirectory()) {
+    const reqUrl = req.url || "/";
+    const qIdx = reqUrl.indexOf("?");
+    const reqPathname = qIdx === -1 ? reqUrl : reqUrl.slice(0, qIdx);
+    const reqSearch = qIdx === -1 ? "" : reqUrl.slice(qIdx);
+    if (!reqPathname.endsWith("/")) {
+      res.writeHead(301, { Location: `${reqPathname}/${reqSearch}` }).end();
+      return;
+    }
     target = path.join(target, "index.html");
     try {
       stat = await fsp.stat(target);

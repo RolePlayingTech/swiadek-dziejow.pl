@@ -1,0 +1,39 @@
+{
+  "project": "swiadek-dziejow-historia-polski",
+  "sourceCommit": "0f82eb55ef22ce4d8df3859a4c10f08b8addf71d",
+  "builtAt": "2026-12-01T14:58:43.318Z",
+  "basePath": "/historia-polski",
+  "routesCount": 23,
+  "routes": [
+    "/historia-polski/",
+    "/historia-polski/przed-chrztem/",
+    "/historia-polski/poczatki/",
+    "/historia-polski/chrobry/",
+    "/historia-polski/rozbicie/",
+    "/historia-polski/legnica/",
+    "/historia-polski/kazimierz-wielki/",
+    "/historia-polski/grunwald/",
+    "/historia-polski/zloty-wiek/",
+    "/historia-polski/hold-ruski/",
+    "/historia-polski/chocim/",
+    "/historia-polski/potop/",
+    "/historia-polski/wiedenska/",
+    "/historia-polski/zmierzch/",
+    "/historia-polski/rozbiory/",
+    "/historia-polski/napoleon/",
+    "/historia-polski/romantyzm/",
+    "/historia-polski/niepodleglosc/",
+    "/historia-polski/enigma/",
+    "/historia-polski/ii-wojna/",
+    "/historia-polski/prl/",
+    "/historia-polski/solidarnosc/",
+    "/historia-polski/iii-rp/"
+  ],
+  "assetsSummary": {
+    "presentLocalAssets": 122,
+    "totalLocalBytes": 13587661,
+    "totalLocalMB": 12.96,
+    "externalEmbeds": 5,
+    "plannedUnrecordedAudioDisabledInUI": 22
+  }
+}

@@ -1,8 +1,9 @@
-:HL["/historia-polski/_next/static/chunks/10d8217891127dd9.css","style"]
-:HL["/historia-polski/_next/static/media/037b6aa687f94b32-s.p.82297bd5.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
-:HL["/historia-polski/_next/static/media/1bffadaabf893a1e-s.p.7cd81963.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
-:HL["/historia-polski/_next/static/media/2a65768255d6b625-s.p.d19752fb.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
-:HL["/historia-polski/_next/static/media/83afe278b6a6bb3c-s.p.3a6ba036.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
-:HL["/historia-polski/_next/static/media/9a800f173b8d9e8f-s.p.ea25be69.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
-:HL["/historia-polski/_next/static/media/b49b0d9b851e4899-s.p.4f3fa681.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
-0:{"buildId":"9vBMyNIS35Zolg5dpekJw","tree":{"name":"","paramType":null,"paramKey":"","hasRuntimePrefetch":false,"slots":{"children":{"name":"__PAGE__","paramType":null,"paramKey":"__PAGE__","hasRuntimePrefetch":false,"slots":null,"isRootLayout":false}},"isRootLayout":true},"staleTime":300}
+:HL["/historia-polski/_next/static/chunks/2o2ulp7f64qj5.css","style"]
+:HL["/historia-polski/_next/static/media/07c7676b89ed2778-s.p.2bn3s6zvc0dyp.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/historia-polski/_next/static/media/1d0bb6ba8433fca1-s.p.2zyohmvb-ks7f.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/historia-polski/_next/static/media/47bc4ee240b788ba-s.p.3nglv5iys3s0a.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/historia-polski/_next/static/media/5ae7380d7a1df7f9-s.p.0evsli58wo2lo.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/historia-polski/_next/static/media/9d036f80216c14ee-s.p.3u4lli0-axodc.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/historia-polski/_next/static/media/ba63f6a0e436df8e-s.p.3-6t-g6q0vh0a.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+1:[["children",{"s":"__PAGE__","h":160}]]
+0:{"b":"P4UXRImMdI_V4S522K9QR","t":{"t":{"s":"","h":80,"c":"$Q1"}}}

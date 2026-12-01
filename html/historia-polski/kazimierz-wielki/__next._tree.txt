@@ -1,0 +1,11 @@
+:HL["/historia-polski/_next/static/chunks/2o2ulp7f64qj5.css","style"]
+:HL["/historia-polski/_next/static/media/07c7676b89ed2778-s.p.2bn3s6zvc0dyp.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/historia-polski/_next/static/media/1d0bb6ba8433fca1-s.p.2zyohmvb-ks7f.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/historia-polski/_next/static/media/47bc4ee240b788ba-s.p.3nglv5iys3s0a.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/historia-polski/_next/static/media/5ae7380d7a1df7f9-s.p.0evsli58wo2lo.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/historia-polski/_next/static/media/9d036f80216c14ee-s.p.3u4lli0-axodc.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/historia-polski/_next/static/media/ba63f6a0e436df8e-s.p.3-6t-g6q0vh0a.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/historia-polski/images/bg/kazimierz-wielki.webp","image",{"fetchPriority":"high"}]
+2:[["children",{"s":"__PAGE__","h":160}]]
+1:[["children",{"s":{"n":"id","t":"d","k":"kazimierz-wielki","s":[]},"h":65632,"c":"$Q2"}]]
+0:{"b":"P4UXRImMdI_V4S522K9QR","t":{"t":{"s":"","h":131152,"c":"$Q1"}}}

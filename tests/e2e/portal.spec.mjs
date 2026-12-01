@@ -168,12 +168,38 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
     await expect(noJsPage.locator("#articlesGrid .article-card")).toHaveCount(3);
     await noJsPage.goto("/warsztat-historyczny");
     await expect(noJsPage.locator("#printWorkshop")).toBeHidden();
+    await noJsPage.goto("/historia-polski/potop/");
+    await expect(noJsPage.locator("h1").first()).toContainText("Potop");
     await noJsCtx.close();
+
+    // 2b) Check interactive /historia-polski/ and /historia-polski/potop/ with JS enabled
+    const hpCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const hpPage = await hpCtx.newPage();
+    await blockExternalAnalyticsInE2E(hpPage);
+    const hpErrors = [];
+    hpPage.on("console", (msg) => {
+      if (msg.type() === "error") hpErrors.push(msg.text());
+    });
+    hpPage.on("pageerror", (err) => hpErrors.push(String(err)));
+    expect((await hpPage.goto("/historia-polski/"))?.status()).toBe(200);
+    await expect(hpPage.locator("h1").first()).toContainText(/Historia Polski/i);
+    expect((await hpPage.goto("/historia-polski/potop/"))?.status()).toBe(200);
+    await expect(hpPage.locator("h1").first()).toContainText("Potop");
+    expect(hpErrors).toEqual([]);
+    await hpCtx.close();
 
     // 3) Check 301 & 404 HTTP contracts
     const redir = await request.get("/o-projekcie.html", { maxRedirects: 0 });
     expect(redir.status()).toBe(301);
     expect(redir.headers()["location"]).toBe("/o-projekcie");
+
+    const hpChapterRedir = await request.get("/historia-polski/potop", { maxRedirects: 0 });
+    expect(hpChapterRedir.status()).toBe(301);
+    expect(hpChapterRedir.headers()["location"]).toBe("/historia-polski/potop/");
+
+    const hpSitemap = await request.get("/historia-polski/sitemap-historia-polski.xml");
+    expect(hpSitemap.status()).toBe(200);
+    expect(await hpSitemap.text()).toContain("https://swiadek-dziejow.pl/historia-polski/potop/");
 
     const notFound = await request.get("/nie-ma-takiej-strony-404");
     expect(notFound.status()).toBe(404);

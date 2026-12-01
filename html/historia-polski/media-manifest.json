@@ -1,0 +1,675 @@
+{
+  "schemaVersion": 1,
+  "chaptersCount": 22,
+  "routes": [
+    "/historia-polski/",
+    "/historia-polski/przed-chrztem/",
+    "/historia-polski/poczatki/",
+    "/historia-polski/chrobry/",
+    "/historia-polski/rozbicie/",
+    "/historia-polski/legnica/",
+    "/historia-polski/kazimierz-wielki/",
+    "/historia-polski/grunwald/",
+    "/historia-polski/zloty-wiek/",
+    "/historia-polski/hold-ruski/",
+    "/historia-polski/chocim/",
+    "/historia-polski/potop/",
+    "/historia-polski/wiedenska/",
+    "/historia-polski/zmierzch/",
+    "/historia-polski/rozbiory/",
+    "/historia-polski/napoleon/",
+    "/historia-polski/romantyzm/",
+    "/historia-polski/niepodleglosc/",
+    "/historia-polski/enigma/",
+    "/historia-polski/ii-wojna/",
+    "/historia-polski/prl/",
+    "/historia-polski/solidarnosc/",
+    "/historia-polski/iii-rp/"
+  ],
+  "summary": {
+    "presentLocalAssets": 122,
+    "totalLocalBytes": 13587661,
+    "totalLocalMB": 12.96,
+    "externalEmbeds": 5,
+    "plannedUnrecordedAudioDisabledInUI": 22
+  },
+  "assets": [
+    {
+      "path": "/images/bg/chocim.webp",
+      "bytes": 170634,
+      "sha256": "f65b9eea0c82a1e7d8eb9de2c602456ea08023c55c4b7e95a83015ff6b4e6029"
+    },
+    {
+      "path": "/images/bg/chrobry.webp",
+      "bytes": 134174,
+      "sha256": "e83b223a1bb35f073a24b663bf876f8ac94722acc9ac49d57117ecf499fcd950"
+    },
+    {
+      "path": "/images/bg/enigma.webp",
+      "bytes": 100370,
+      "sha256": "6ac74228cb5917425ce567614025aee542105b0af910a52f75aefe0981efa31d"
+    },
+    {
+      "path": "/images/bg/grunwald.webp",
+      "bytes": 178396,
+      "sha256": "9244e6163e6064831b3bd042c6b64d8e005de09153982eeb7dbae1472808aca9"
+    },
+    {
+      "path": "/images/bg/hold-ruski.webp",
+      "bytes": 50762,
+      "sha256": "6b7c36e65716514ad3a56d6817199f7fd2d3219419b0d1fdca434888b54f73be"
+    },
+    {
+      "path": "/images/bg/ii-wojna.webp",
+      "bytes": 174130,
+      "sha256": "8ed5b6ceb4279c0b9d271126dd67d57fdc49925d62eda0c9fd4d7a0878555a70"
+    },
+    {
+      "path": "/images/bg/iii-rp.webp",
+      "bytes": 184952,
+      "sha256": "c61899eff246d442bfd5b404dbf98c5c5abb73a91f1af4bd4649bf70caee2605"
+    },
+    {
+      "path": "/images/bg/kazimierz-wielki.webp",
+      "bytes": 172760,
+      "sha256": "949120334bfa9b873eaa42f429051285d29858112bc297ac9a4ee292aa5b95c9"
+    },
+    {
+      "path": "/images/bg/legnica.webp",
+      "bytes": 169824,
+      "sha256": "3ae2ff840ead94e12aeddf15a837ca67a25369773512d0117edeab771c217785"
+    },
+    {
+      "path": "/images/bg/napoleon.webp",
+      "bytes": 90676,
+      "sha256": "500337cfd64f9c2a28388957d5f67edf660482860df4a21d7be442c92d8200a3"
+    },
+    {
+      "path": "/images/bg/niepodleglosc.webp",
+      "bytes": 175958,
+      "sha256": "b66653bf9caceda508e31ffebf02eb4f9e836db9d942f5a8d20133fb8e42b013"
+    },
+    {
+      "path": "/images/bg/poczatki.webp",
+      "bytes": 120194,
+      "sha256": "c9a4f6b04817100ea13d3090c3bdf781362e1e73472d9e3e65321a1e289a1ea2"
+    },
+    {
+      "path": "/images/bg/potop.webp",
+      "bytes": 54484,
+      "sha256": "708fc87bfbe05cfcdc235e9d548a9feaf45975a8634f5c8e9121947404dfdfda"
+    },
+    {
+      "path": "/images/bg/prl.webp",
+      "bytes": 162454,
+      "sha256": "09f01f9454cf4aaf59d34cbd091593bf41a4eda3e89e42286cca9a58efc9d17d"
+    },
+    {
+      "path": "/images/bg/przed-chrztem.webp",
+      "bytes": 120194,
+      "sha256": "c9a4f6b04817100ea13d3090c3bdf781362e1e73472d9e3e65321a1e289a1ea2"
+    },
+    {
+      "path": "/images/bg/romantyzm.webp",
+      "bytes": 175872,
+      "sha256": "da14248ec3a822b9451634fb58ac971f0e766d27cdb7399b8c0a8d21282a73fc"
+    },
+    {
+      "path": "/images/bg/rozbicie.webp",
+      "bytes": 158462,
+      "sha256": "a4fa6e39dc381876da301b11d57228f9e6b2d92b023112c56fe94b2f1addd8c3"
+    },
+    {
+      "path": "/images/bg/rozbiory.webp",
+      "bytes": 145920,
+      "sha256": "fedf34ba2813be5850d646becf84c663c1c30a7379c3d030eb5414d8b8ba2918"
+    },
+    {
+      "path": "/images/bg/solidarnosc.webp",
+      "bytes": 75468,
+      "sha256": "31253771062e12c5d2a79ee827bca17c07d0e2d5aaca92b80107b627ce8d6783"
+    },
+    {
+      "path": "/images/bg/wiedenska.webp",
+      "bytes": 188062,
+      "sha256": "a6706e46ba854a60c71efb7b18a132d8344bac1bd64b56546cdb442b12c7ca48"
+    },
+    {
+      "path": "/images/bg/zloty-wiek.webp",
+      "bytes": 152116,
+      "sha256": "5cc433ee2d845bc416bf2258df3dcad54cbb8047ea31fd704ea5ea89a2ed387f"
+    },
+    {
+      "path": "/images/bg/zmierzch.webp",
+      "bytes": 174894,
+      "sha256": "5dfaee6e5ab982368ffc970d10c6258a75db5af8be7af585d6e3d79147412246"
+    },
+    {
+      "path": "/images/d/chocim-1.webp",
+      "bytes": 152222,
+      "sha256": "cf0a8a9ac01cf4bb5fa0fc80601851be47ba4fc58b4f511b73db7ce2c6bdaec2"
+    },
+    {
+      "path": "/images/d/chocim-2.webp",
+      "bytes": 160266,
+      "sha256": "8858c576af913148a785d4a0af9a34879f0f0df5cd5257629687a68baf6a1cee"
+    },
+    {
+      "path": "/images/d/chocim-3.webp",
+      "bytes": 137938,
+      "sha256": "92c9f6a3945e81b1d34e2165320a99a349904bf6fef49349e8ff5a3a1809b4ca"
+    },
+    {
+      "path": "/images/d/chrobry-1.webp",
+      "bytes": 51924,
+      "sha256": "b16896090217353ffdcfdc40dcb3a9bed2a7dd3f58db62e5bb75f464964f9bf4"
+    },
+    {
+      "path": "/images/d/chrobry-2.webp",
+      "bytes": 83752,
+      "sha256": "f3b346e3b4a225a5d21a30e06add996ac54225e57d2b0b6bdcb673de6e5fa194"
+    },
+    {
+      "path": "/images/d/chrobry-3.webp",
+      "bytes": 88632,
+      "sha256": "779efe44efede997835ab68d1a98a6a6c1996727b58bd8202fa21a04a579c50a"
+    },
+    {
+      "path": "/images/d/enigma-1.webp",
+      "bytes": 113110,
+      "sha256": "99fd1a31f0737b7564b75fcc7cde65b09487126bd55f1b84dd2ccecbd7e21191"
+    },
+    {
+      "path": "/images/d/enigma-2.webp",
+      "bytes": 165412,
+      "sha256": "f411328c6d9b7443eb0d59f53041203a84f78722894b2397eb3c1f213b5bed46"
+    },
+    {
+      "path": "/images/d/enigma-3.webp",
+      "bytes": 154234,
+      "sha256": "bf28f1b7dda5c78f1b8bd6e046a653daf1eb113564fa47a3c995bc2c5c4dd4e8"
+    },
+    {
+      "path": "/images/d/grunwald-1.webp",
+      "bytes": 149860,
+      "sha256": "19539b3b03323daa34d5358fe620ee250cdc8fe293179101a80e799a7896b552"
+    },
+    {
+      "path": "/images/d/grunwald-2.webp",
+      "bytes": 182984,
+      "sha256": "1532d35f7cd7642176c24a1ea2a1de192cd327d24a3afe87be86888618ecdbd5"
+    },
+    {
+      "path": "/images/d/grunwald-3.webp",
+      "bytes": 134248,
+      "sha256": "5a64756a0cf0de283f2008b4570aab42e6e32fcb85af19d1a2c8cb2144691ee8"
+    },
+    {
+      "path": "/images/d/hold-ruski-1.webp",
+      "bytes": 185992,
+      "sha256": "7218118564d66f6c043c3588ae07bc4663b4be00032c9c97a5fd0559fa656a65"
+    },
+    {
+      "path": "/images/d/hold-ruski-2.webp",
+      "bytes": 72032,
+      "sha256": "228b9dcb92d92687ce32d1fd62a3e3cb8ac3f525bd4cc8d691222f526d63254e"
+    },
+    {
+      "path": "/images/d/hold-ruski-3.webp",
+      "bytes": 165534,
+      "sha256": "be38dceb678aff974a37a0b0f371a9c13510772f605a42466ceb3270a5faf5e8"
+    },
+    {
+      "path": "/images/d/ii-wojna-1.webp",
+      "bytes": 132940,
+      "sha256": "1a18f798f835677e8ab3bb0e08c46b6717f44e776dd72984bd30b8859e8fd04d"
+    },
+    {
+      "path": "/images/d/ii-wojna-2.webp",
+      "bytes": 179992,
+      "sha256": "ba11b5a3c6ce971034a66a33f2734c76cb06db0c0188343375c0f8827209e4ab"
+    },
+    {
+      "path": "/images/d/ii-wojna-3.webp",
+      "bytes": 161764,
+      "sha256": "1a6b31fec13df6cd7886086a5765433898303fe74d9a3943804e12cdceb18885"
+    },
+    {
+      "path": "/images/d/iii-rp-1.webp",
+      "bytes": 60398,
+      "sha256": "073c3e1e1376dde82c310aa6acecabb96b1622c61d19aa5a2e31eb5733805d9a"
+    },
+    {
+      "path": "/images/d/iii-rp-2.webp",
+      "bytes": 91270,
+      "sha256": "26d97f6693b4d25d62f1c6786e82667983657f5e8a3cbbbb14821fc372bf3158"
+    },
+    {
+      "path": "/images/d/iii-rp-3.webp",
+      "bytes": 102058,
+      "sha256": "debc2706397f20bb94ac8e6fc9dd68044e122540c9ab4de586e1e9faa86edcf0"
+    },
+    {
+      "path": "/images/d/kazimierz-1.webp",
+      "bytes": 164642,
+      "sha256": "4b3db53bebf9b56147b165d7aff6afdf00ad92c9a77df164b9b691dee204535e"
+    },
+    {
+      "path": "/images/d/kazimierz-2.webp",
+      "bytes": 135498,
+      "sha256": "554e61712786fd4e16fe1bf32de840189949889aab089b510be91e3e9be7de05"
+    },
+    {
+      "path": "/images/d/kazimierz-3.webp",
+      "bytes": 95898,
+      "sha256": "a27f8765a40d7ec7ecac3d715a3fa7b478b71049536baef3d77df68e83556bfe"
+    },
+    {
+      "path": "/images/d/legnica-1.webp",
+      "bytes": 81168,
+      "sha256": "3c10045de0327c597f6adc7df0f9f23c82de1e660336e1f1bfcff985af9f3ddb"
+    },
+    {
+      "path": "/images/d/legnica-2.webp",
+      "bytes": 165638,
+      "sha256": "0f4e141228574213d64e32acaa86bbbed209886460ccdca7e34879cfb41b93b2"
+    },
+    {
+      "path": "/images/d/legnica-3.webp",
+      "bytes": 176642,
+      "sha256": "2cebde693aa7c0639dedde07f8873bf0372cfb1d6e6390bb49e582000b870df8"
+    },
+    {
+      "path": "/images/d/napoleon-1.webp",
+      "bytes": 96152,
+      "sha256": "91f84b22ceb482c1175375eeddcb6326104700ffeb9c072960a9d98746e88bdd"
+    },
+    {
+      "path": "/images/d/napoleon-2.webp",
+      "bytes": 174192,
+      "sha256": "c23b202d2a7c344c9b13bed3eba7265a1813afd0fc868a07fdbafbd52ee9c060"
+    },
+    {
+      "path": "/images/d/napoleon-3.webp",
+      "bytes": 125368,
+      "sha256": "77f7d3bc108a333805ef6cde133129d732c081c72a25c204575fbb63989c949e"
+    },
+    {
+      "path": "/images/d/niepodleglosc-1.webp",
+      "bytes": 163018,
+      "sha256": "60776c802bb044821630c5b118fc92cb779ad9b9e888241f5f5598866e7df15a"
+    },
+    {
+      "path": "/images/d/niepodleglosc-2.webp",
+      "bytes": 144862,
+      "sha256": "1a8ff4f4ed2deb361bb61d3c732c969c4c7fda34361d934008c1ee1be5e50f55"
+    },
+    {
+      "path": "/images/d/niepodleglosc-3.webp",
+      "bytes": 156032,
+      "sha256": "2dbe91bce8ffc02c7236ceddb92a45a0169a0e0ba587c30bf019654a7582fc12"
+    },
+    {
+      "path": "/images/d/poczatki-1.webp",
+      "bytes": 170024,
+      "sha256": "245713380666b47783c76d7f643dabc1149193b68e26e80eaa384a5f7b428c8f"
+    },
+    {
+      "path": "/images/d/poczatki-2.webp",
+      "bytes": 176852,
+      "sha256": "800527e3bd2fb9084a89db1f736e46e4f08c3eed5015ea8d0c36ab719d9c59c6"
+    },
+    {
+      "path": "/images/d/poczatki-3.webp",
+      "bytes": 82266,
+      "sha256": "0730e1699d0adaeca30b8c5ea9765e6e680e5b3dd8719fd39b666b7dfb19fd4d"
+    },
+    {
+      "path": "/images/d/potop-1.webp",
+      "bytes": 70290,
+      "sha256": "b5cf2d069f2a29e982fea805e66bbb3bcacf59f2c0299a90786ce16af96887ec"
+    },
+    {
+      "path": "/images/d/potop-2.webp",
+      "bytes": 53600,
+      "sha256": "7c80feb64f902f6b5c2478c83657ba54a644e9f62d57f605f4408ec58f875644"
+    },
+    {
+      "path": "/images/d/potop-3.webp",
+      "bytes": 101902,
+      "sha256": "718dac1b7d0dee54cffb295244ec189bf24528b15b7255b824cb99524e3223f6"
+    },
+    {
+      "path": "/images/d/prl-1.webp",
+      "bytes": 155206,
+      "sha256": "21dacc96eb37b0cfb7cb0a7f858fad0eb342defed9f8dfa774b19e9c73bcdc3f"
+    },
+    {
+      "path": "/images/d/prl-2.webp",
+      "bytes": 172860,
+      "sha256": "d22755dd123558738871c62df6d57eae6e0c40b46a0c6a33f35372624d57d040"
+    },
+    {
+      "path": "/images/d/prl-3.webp",
+      "bytes": 140596,
+      "sha256": "24c0fe93abc90f1160793350fb59711ef9df1bbb4eb582328fe024b519db9e3d"
+    },
+    {
+      "path": "/images/d/przed-chrztem-1.webp",
+      "bytes": 106314,
+      "sha256": "4210988136bcdb8f4ea22de5ac607ed61f83f5ffa81fab7f573a8c81e9ba21ff"
+    },
+    {
+      "path": "/images/d/przed-chrztem-2.webp",
+      "bytes": 83490,
+      "sha256": "c260cbce5f91a5b8fa283d03390cf497546e82c3467cd1b38099942e60e9c891"
+    },
+    {
+      "path": "/images/d/przed-chrztem-3.webp",
+      "bytes": 86356,
+      "sha256": "380ed405416fabc8d7a1c177ab4831ba7586d20a9d22a9f4ae4ba0f464fa23c4"
+    },
+    {
+      "path": "/images/d/przed-chrztem-4.webp",
+      "bytes": 67610,
+      "sha256": "c372d72a548f9fd3f3237f954848c1cd72408a5ca2b7bb02ddd5091dd4bb8199"
+    },
+    {
+      "path": "/images/d/romantyzm-1.webp",
+      "bytes": 147986,
+      "sha256": "e77bd9bd551a771785235a34fa1ac059add70b04c98845396c86c61298a7f898"
+    },
+    {
+      "path": "/images/d/romantyzm-2.webp",
+      "bytes": 136538,
+      "sha256": "257f65364a43214a38af89ac046d8a1706e0308c649ab8b465a49e5c69cd8b44"
+    },
+    {
+      "path": "/images/d/romantyzm-3.webp",
+      "bytes": 185632,
+      "sha256": "8ad3288a10ab50cf02c1380f5cd1e5497893d79cdb881e9f0026144546365c42"
+    },
+    {
+      "path": "/images/d/rozbicie-1.webp",
+      "bytes": 68122,
+      "sha256": "bb4dad22643408277aa8fac0246b4a46f30a3a4253c3e34aedbdba83d426989d"
+    },
+    {
+      "path": "/images/d/rozbicie-2.webp",
+      "bytes": 92010,
+      "sha256": "0156a807f4b62a9707b8520a38687f48925f84527462bd3eca878dab593f0705"
+    },
+    {
+      "path": "/images/d/rozbicie-3.webp",
+      "bytes": 70566,
+      "sha256": "fed155220ffb607f75ff83f13d8b40fd12c3c6a94883e6482cec01e99a3ac6ce"
+    },
+    {
+      "path": "/images/d/rozbiory-1.webp",
+      "bytes": 66144,
+      "sha256": "e4543736e7c8bcd7611abaaa7aaa7dcffe093ef9b6f91f5c1984d6c9184f6a3e"
+    },
+    {
+      "path": "/images/d/rozbiory-2.webp",
+      "bytes": 177516,
+      "sha256": "214f0c69c36ad751b5bd8b0c1c64ea3edea684e635564e7103156fbce3d5db6e"
+    },
+    {
+      "path": "/images/d/rozbiory-3.webp",
+      "bytes": 71868,
+      "sha256": "c0b8eab19f1e5af2661d1935d88aaa8de1065719b1b7c394cc7411e84a3ce453"
+    },
+    {
+      "path": "/images/d/solidarnosc-1.webp",
+      "bytes": 92722,
+      "sha256": "2f6a4ca19715d6aa68f87c09ae5c811f4b61f40d61fc31985522bfb9f126307f"
+    },
+    {
+      "path": "/images/d/solidarnosc-2.webp",
+      "bytes": 74866,
+      "sha256": "e5ddca952eb9b278d982fb8f4dda623b8efbbdcb502baf4b4a74ec01e6e72342"
+    },
+    {
+      "path": "/images/d/solidarnosc-3.webp",
+      "bytes": 94206,
+      "sha256": "df15d68a7e996e210212a42c9ae1d806de30257b578ae5d7c2c27c322eeb986e"
+    },
+    {
+      "path": "/images/d/wiedenska-1.webp",
+      "bytes": 97750,
+      "sha256": "3d196cf9c828365d3853ca9d2802ed93b4466f3ff32181acb32f532e92ac3304"
+    },
+    {
+      "path": "/images/d/wiedenska-2.webp",
+      "bytes": 112128,
+      "sha256": "90a1452ddcead5c701dc2c7e876ba8199332340bd529973e8b2919f5241f97c0"
+    },
+    {
+      "path": "/images/d/wiedenska-3.webp",
+      "bytes": 57058,
+      "sha256": "f1a9012b87c94432c3a73dcd966191802c9b34f3ef7b198dd9a213ef62fff3e0"
+    },
+    {
+      "path": "/images/d/zloty-wiek-1.webp",
+      "bytes": 127002,
+      "sha256": "e73b3263ac423ed2c59c8979a0b52e30cbc2c3acdce6a6398d994c8032bc3e48"
+    },
+    {
+      "path": "/images/d/zloty-wiek-2.webp",
+      "bytes": 159482,
+      "sha256": "444971ca34b7f71c6ff287a17c215d4535d8fcbd4409de1aa6aeb50e7d972341"
+    },
+    {
+      "path": "/images/d/zloty-wiek-3.webp",
+      "bytes": 139878,
+      "sha256": "5bb638391eb417fbd1e2c4b334acd0c1229fe147e0c69cf1b03b8a6ee2cdec08"
+    },
+    {
+      "path": "/images/d/zmierzch-1.webp",
+      "bytes": 91980,
+      "sha256": "70cdcf9e329c35e475a5e213c04db02cc98806a5caf0786141654c01500d67b4"
+    },
+    {
+      "path": "/images/d/zmierzch-2.webp",
+      "bytes": 163672,
+      "sha256": "611e0f4b19ea9bfae3e54c1198103301d7cc15171ff227fcd361a6413d3cca21"
+    },
+    {
+      "path": "/images/d/zmierzch-3.webp",
+      "bytes": 97856,
+      "sha256": "7f400c3a704f8e5e28864e6a0e723f23798f80ddf6ab1098c162fa0adf3d1b1b"
+    },
+    {
+      "path": "/images/fg/chocim.webp",
+      "bytes": 33814,
+      "sha256": "9afef59339c485fffe4b86a15ebc3594ea771e0eb124781e7df4032ec159957f"
+    },
+    {
+      "path": "/images/fg/chrobry.webp",
+      "bytes": 39462,
+      "sha256": "b1186e357d933834aaccd519b33a58b54927b4c300a93bf9823749362c3096b5"
+    },
+    {
+      "path": "/images/fg/enigma.webp",
+      "bytes": 38468,
+      "sha256": "e9c5fb2c6f287179d2766b72cf39a61ed5f584f0a5335c35a76bf324f99b0d00"
+    },
+    {
+      "path": "/images/fg/grunwald.webp",
+      "bytes": 100444,
+      "sha256": "6eb159a476478c0779eabdd612570a735742dc3f0b396cd44a0a13e8873042f6"
+    },
+    {
+      "path": "/images/fg/hold-ruski.webp",
+      "bytes": 87540,
+      "sha256": "4f07c7390f4c360ca3f93391e9ac7e980d552a9faf2ac533d403faaeae9d75d6"
+    },
+    {
+      "path": "/images/fg/ii-wojna.webp",
+      "bytes": 32988,
+      "sha256": "1869f1dc75d1c5b3e0311e584b1649ed51e64bd1e69fc6bba5dc2318985543b7"
+    },
+    {
+      "path": "/images/fg/iii-rp.webp",
+      "bytes": 39592,
+      "sha256": "3045d352c495cc0d34fd7f95a749bc7829b6b1dcede4bb0378a0f30737d7a29b"
+    },
+    {
+      "path": "/images/fg/kazimierz-wielki.webp",
+      "bytes": 100474,
+      "sha256": "0cd079b2268f4a121d49b5fea55e4295d5246f0d5194160f7b9165f62b110248"
+    },
+    {
+      "path": "/images/fg/legnica.webp",
+      "bytes": 56696,
+      "sha256": "1e1a56ff5c34480953a62319b9f38a77584de18fb8e16bc892eb91fe3f5d03b3"
+    },
+    {
+      "path": "/images/fg/napoleon.webp",
+      "bytes": 30844,
+      "sha256": "26fc1999a86c1859e98f1eee72b36003992dab393f23289408086ab888d151c2"
+    },
+    {
+      "path": "/images/fg/niepodleglosc.webp",
+      "bytes": 34516,
+      "sha256": "ca588faf846885a2022647a0f25844d4c67aad32ec7a8e14d71f8bb7295ce4f8"
+    },
+    {
+      "path": "/images/fg/poczatki.webp",
+      "bytes": 68618,
+      "sha256": "a7c37cdab3e19e2b7a62f1c5db6fe8b13693bff341df6929788ff2601895c5dd"
+    },
+    {
+      "path": "/images/fg/potop.webp",
+      "bytes": 29736,
+      "sha256": "2bfc749aa7c151a57cff3e1d45fa74f54d0c16c468b1a198ea222c6bba1a83e2"
+    },
+    {
+      "path": "/images/fg/prl.webp",
+      "bytes": 28950,
+      "sha256": "270c377419cf6713936ab113ddc9e1f2f7d51d9aed40b29fb69885cebe7ffd47"
+    },
+    {
+      "path": "/images/fg/przed-chrztem.webp",
+      "bytes": 68618,
+      "sha256": "a7c37cdab3e19e2b7a62f1c5db6fe8b13693bff341df6929788ff2601895c5dd"
+    },
+    {
+      "path": "/images/fg/romantyzm.webp",
+      "bytes": 60076,
+      "sha256": "5e3c8bedd3defe912df3e6df787c095df3993323287db083a1da92b5f7664e5d"
+    },
+    {
+      "path": "/images/fg/rozbicie.webp",
+      "bytes": 69884,
+      "sha256": "5d24927319e9ff5e6174ce6ed5eec1a500546af87a77e328dff1a0fc5333f98b"
+    },
+    {
+      "path": "/images/fg/rozbiory.webp",
+      "bytes": 37834,
+      "sha256": "60904993f4c88365a475c6f7f9444d043d67a8c24495965a3b3c61ddb1c181de"
+    },
+    {
+      "path": "/images/fg/solidarnosc.webp",
+      "bytes": 91122,
+      "sha256": "baf0be1067b3993672fce865a299eaad10e88d6b568746523bc1e2ab8587e030"
+    },
+    {
+      "path": "/images/fg/wiedenska.webp",
+      "bytes": 33658,
+      "sha256": "5899537d97500b157337f1b648bcfa962990a372761fe82f59f94b38c1c07ab8"
+    },
+    {
+      "path": "/images/fg/zloty-wiek.webp",
+      "bytes": 146642,
+      "sha256": "6b486186145ba9413d493f2a984fae0b1891e43f458e4016836f6fb08408b098"
+    },
+    {
+      "path": "/images/fg/zmierzch.webp",
+      "bytes": 48616,
+      "sha256": "0efeb37493be49e132dbff91a7a914c4064b43172d622f520b4edc3d57d6c365"
+    },
+    {
+      "path": "/narrator/narrator-1025.webp",
+      "bytes": 83397,
+      "sha256": "1f2c3c470b9cf25fc216a576d352c39b859aaaa44959c225a3607bd7d288dc07"
+    },
+    {
+      "path": "/narrator/narrator-1241.webp",
+      "bytes": 82994,
+      "sha256": "3d64b09b1a80e7c09c2a4533b458f8eef08642138a2de02590b01e177f408355"
+    },
+    {
+      "path": "/narrator/narrator-1333.webp",
+      "bytes": 96498,
+      "sha256": "1343dda74ac145bea885acc879b58bc1bef0ab4acc120df029cbcd8194240234"
+    },
+    {
+      "path": "/narrator/narrator-1410.webp",
+      "bytes": 109192,
+      "sha256": "8357313d19c4d34c1877f94f551c4f3ff455baf9e37c78276c7bb23af8833174"
+    },
+    {
+      "path": "/narrator/narrator-1569.webp",
+      "bytes": 96817,
+      "sha256": "b3caf9dd290c22e24b0c5b9ff933308c69bdfe06ce42a97d0a799f5a48ffdcaf"
+    },
+    {
+      "path": "/narrator/narrator-1795.webp",
+      "bytes": 67947,
+      "sha256": "dcfb0508496eb9b7753786af1eddbcffa2b15f312eefd67788c30961cc02ffe4"
+    },
+    {
+      "path": "/narrator/narrator-1918.webp",
+      "bytes": 98291,
+      "sha256": "16364a5daeedd0f6cb58bd776310f548f1586edc212cca0a19335c8125fa9258"
+    },
+    {
+      "path": "/narrator/narrator-1939.webp",
+      "bytes": 90670,
+      "sha256": "4b67fb67b1566f6dc8834680fae6110e0d35e5d8bb71d853f8f3c8cdb48577e2"
+    },
+    {
+      "path": "/narrator/narrator-1980.webp",
+      "bytes": 99370,
+      "sha256": "81fcb701f5f2859f6863e6ef884dd2a00bd4c9510b62944861f110597d39e983"
+    },
+    {
+      "path": "/narrator/narrator-1989.webp",
+      "bytes": 91731,
+      "sha256": "7a92c4bbd1d1e608accdb218eba81eada8b9189597fbcd1c6b0954807612e45d"
+    },
+    {
+      "path": "/narrator/narrator-966.webp",
+      "bytes": 63386,
+      "sha256": "f308149b5af57595c093038ea0b9b02065316c46de8c9999ef56a3ca5eaccbd4"
+    }
+  ],
+  "externalEmbeds": [
+    {
+      "chapterId": "przed-chrztem",
+      "field": "youtubeId",
+      "url": "https://www.youtube.com/watch?v=9YJIM2tfHd8"
+    },
+    {
+      "chapterId": "poczatki",
+      "field": "youtubeId",
+      "url": "https://www.youtube.com/watch?v=_Yx6CI_yCI8"
+    },
+    {
+      "chapterId": "hold-ruski",
+      "field": "videoSrc",
+      "url": "https://www.instagram.com/reel/DSt-2E0CIlT/"
+    },
+    {
+      "chapterId": "chocim",
+      "field": "videoSrc",
+      "url": "https://www.instagram.com/reel/DTpmDy0DSST/"
+    },
+    {
+      "chapterId": "enigma",
+      "field": "videoSrc",
+      "url": "https://www.instagram.com/reel/DXdcE_kgBij/"
+    }
+  ]
+}
