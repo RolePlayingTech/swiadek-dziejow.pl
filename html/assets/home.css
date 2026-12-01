@@ -139,9 +139,9 @@ a:focus-visible, button:focus-visible {
     linear-gradient(90deg, rgba(8, 7, 10, 0.78), rgba(8, 7, 10, 0.18) 45%, rgba(8, 7, 10, 0.72)),
     linear-gradient(180deg, rgba(8, 7, 10, 0.5), transparent 32%, var(--bg) 96%);
 }
-.hero-orb { position: absolute; border-radius: 50%; filter: blur(140px); z-index: 0; pointer-events: none; }
-.hero-orb-1 { width: 620px; height: 620px; top: -180px; left: -160px; background: radial-gradient(circle, rgba(212, 160, 84, 0.4), transparent 70%); }
-.hero-orb-2 { width: 520px; height: 520px; bottom: -120px; right: -120px; background: radial-gradient(circle, rgba(78, 205, 196, 0.18), transparent 70%); }
+.hero-orb { position: absolute; border-radius: 50%; z-index: 0; pointer-events: none; }
+.hero-orb-1 { width: 620px; height: 620px; top: -180px; left: -160px; background: radial-gradient(circle, rgba(212, 160, 84, 0.20), transparent 73%); }
+.hero-orb-2 { width: 520px; height: 520px; bottom: -120px; right: -120px; background: radial-gradient(circle, rgba(78, 205, 196, 0.10), transparent 73%); }
 .hero-inner { position: relative; z-index: 2; max-width: 980px; margin-inline: auto; }
 .hero-badge {
   display: inline-block; padding: 9px 18px; margin-bottom: 30px; border: 1px solid var(--line);

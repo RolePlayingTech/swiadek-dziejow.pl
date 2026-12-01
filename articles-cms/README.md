@@ -11,9 +11,9 @@ Small Node.js service used as a Mumro custom CMS target for historical articles.
 - `GET /artykuly-historyczne/feed.xml` - RSS 2.0 feed (latest 20 public articles)
 - `GET /artykuly-historyczne/sitemap.xml` - sitemap of public article pages
 
-The article pages load the Fraunces + Inter web fonts from Google Fonts; the CSP
-allows `fonts.googleapis.com` (styles) and `fonts.gstatic.com` (font files). The
-layout degrades to system serif/sans fonts if those hosts are blocked.
+The article pages load locally hosted Fraunces and Inter fonts and shared
+styles from the site's `/assets/` directory. Use the root project's
+`npm run dev` to preview both the CMS and its static assets.
 
 The article interaction script is allowed by its SHA-256 hash in the CSP. The
 hash is computed from `PAGE_SCRIPT` at startup, so video controls and reading
@@ -27,7 +27,8 @@ Article identifiers, slugs, publication states and timestamps are preserved.
 
 Run `npm test` to exercise the HTTP routes with an isolated temporary data
 directory. The test checks text normalization, draft visibility, JSON/RSS output
-and the CSP hash. It never writes to the production article store.
+the CSP hash, canonical redirects, draft exclusion from the sitemap, and Article
+and BreadcrumbList structured data.
 
 ## Mumro route
 

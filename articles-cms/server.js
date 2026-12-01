@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { articleMedia } from "./article-media.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -14,6 +15,8 @@ const DATA_DIR = process.env.ARTICLES_DATA_DIR || path.join(__dirname, "data");
 const DATA_FILE = path.join(DATA_DIR, "articles.json");
 const MAX_BODY_BYTES = 512 * 1024;
 const ARTICLES_PATH = "/artykuly-historyczne";
+const SITE_NAME = "Świadek Dziejów";
+const SITE_IMAGE = "/assets/hero_bg-social.jpg";
 
 function withSecurityHeaders(res, contentType = "application/json; charset=utf-8") {
   res.setHeader("Content-Type", contentType);
@@ -27,8 +30,8 @@ function withSecurityHeaders(res, contentType = "application/json; charset=utf-8
       "base-uri 'self'",
       "frame-ancestors 'self'",
       "img-src 'self' https: data:",
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-      "font-src 'self' https://fonts.gstatic.com",
+      "style-src 'self' 'unsafe-inline'",
+      "font-src 'self'",
       `script-src 'self' https://app.mumro.io 'sha256-${PAGE_SCRIPT_HASH}'`,
       "frame-src https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com https://www.instagram.com https://www.facebook.com https://www.tiktok.com https://www.dailymotion.com",
       "connect-src 'self'",
@@ -110,8 +113,8 @@ function stripTags(value) {
 // (og:image) when the article metadata does not set one explicitly.
 function firstImageSrc(html) {
   const match = String(html || "").match(/<img\b[^>]*\bsrc\s*=\s*(["'])([\s\S]*?)\1/i);
-  const src = match ? match[2].trim() : "";
-  return /^https?:\/\//i.test(src) ? src : "";
+  const src = match ? match[2].trim().replace(/&amp;/gi, "&") : "";
+  return /^(https?:\/\/|\/(?!\/))/i.test(src) ? src : "";
 }
 
 function absoluteUrl(url) {
@@ -470,29 +473,46 @@ function renderTags(article) {
     .join("")}</ul>`;
 }
 
-function articleJsonLd(article) {
-  const ogImage = absoluteUrl(article.metadata?.og_image || firstImageSrc(article.content_html));
+function jsonLd(data) {
+  return `<script type="application/ld+json">${JSON.stringify(data).replace(/</g, "\\u003c")}</script>`;
+}
+
+function articleJsonLd(article, description, image, published, modified) {
   const data = {
     "@context": "https://schema.org",
     "@type": "Article",
     headline: article.title,
-    description: article.excerpt || stripTags(article.content_html).slice(0, 200),
-    datePublished: isoDate(articleDate(article)),
-    dateModified: isoDate(article.updated_at || articleDate(article)),
-    author: { "@type": "Organization", name: "Świadek Dziejów" },
-    publisher: {
-      "@type": "Organization",
-      name: "Świadek Dziejów",
-      url: BASE_URL,
-    },
+    description,
+    datePublished: published || undefined,
+    dateModified: modified || undefined,
+    author: { "@type": "Organization", name: SITE_NAME, url: `${BASE_URL}/o-projekcie` },
+    publisher: { "@type": "Organization", name: SITE_NAME, url: `${BASE_URL}/` },
     mainEntityOfPage: { "@type": "WebPage", "@id": articleUrl(article) },
     inLanguage: "pl-PL",
   };
-  if (ogImage) {
-    data.image = [ogImage];
-  }
-  // Escape '<' to keep the JSON-LD safe inside a <script> block.
-  return `<script type="application/ld+json">${JSON.stringify(data).replace(/</g, "\\u003c")}</script>`;
+  if (image) data.image = [absoluteUrl(image)];
+  return jsonLd(data);
+}
+
+function articleBreadcrumbs(article) {
+  const links = [
+    { name: SITE_NAME, path: "/" },
+    { name: "Artykuły historyczne", path: ARTICLES_PATH },
+  ];
+  const schema = jsonLd({
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [...links, { name: article.title }].map(({ name, path }, index) => ({
+      "@type": "ListItem",
+      position: index + 1,
+      name,
+      item: path ? `${BASE_URL}${path}` : articleUrl(article),
+    })),
+  });
+  const html = `<nav class="breadcrumbs" aria-label="Ścieżka nawigacji">
+    ${links.map(({ name, path }) => `<a href="${path}">${escapeHtml(name)}</a>`).join('<span aria-hidden="true">›</span>')}
+  </nav>`;
+  return { schema, html };
 }
 
 function renderRelated(article, articles) {
@@ -537,10 +557,10 @@ const SITE_LOGO = `<a class="brand" href="/" aria-label="Świadek Dziejów - str
   <span class="brand-name">Świadek Dziejów</span>
 </a>`;
 
-function pageShell({ title, description, canonicalUrl, body, extraHead = "", ogType = "article", bodyClass = "", ogImage = "" }) {
+function pageShell({ title, description, canonicalUrl, body, extraHead = "", ogType = "article", bodyClass = "", ogImage = SITE_IMAGE }) {
   const pageTitle = title ? `${title} · Świadek Dziejów` : "Artykuły · Świadek Dziejów";
   const metaDescription = description || "Artykuły historyczne Świadka Dziejów.";
-  const ogImageUrl = absoluteUrl(ogImage);
+  const ogImageUrl = absoluteUrl(ogImage || SITE_IMAGE);
   const ogImageTags = ogImageUrl
     ? `\n  <meta property="og:image" content="${escapeAttr(ogImageUrl)}">\n  <meta name="twitter:image" content="${escapeAttr(ogImageUrl)}">`
     : "";
@@ -557,15 +577,14 @@ function pageShell({ title, description, canonicalUrl, body, extraHead = "", ogT
   <meta property="og:description" content="${escapeAttr(metaDescription)}">
   <meta property="og:type" content="${escapeAttr(ogType)}">
   <meta property="og:site_name" content="Świadek Dziejów">
-  <meta property="og:url" content="${escapeAttr(canonicalUrl)}">
+  <meta property="og:locale" content="pl_PL">
+  ${canonicalUrl ? `<meta property="og:url" content="${escapeAttr(canonicalUrl)}">` : '<meta name="robots" content="noindex">'}
   <meta name="twitter:card" content="summary_large_image">${ogImageTags}
-  <link rel="canonical" href="${escapeAttr(canonicalUrl)}">
+  ${canonicalUrl ? `<link rel="canonical" href="${escapeAttr(canonicalUrl)}">` : ""}
   <link rel="alternate" type="application/rss+xml" title="Świadek Dziejów - artykuły" href="${BASE_URL}${ARTICLES_PATH}/feed.xml">
   <link rel="icon" href="/favicon.ico" sizes="any">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap">
-  <style>${PAGE_STYLES}</style>
+  <link rel="stylesheet" href="/assets/fonts.css?v=75203cbb7a14">
+  <link rel="stylesheet" href="/assets/articles.css?v=8f8a248c7815">
   <script async src="https://app.mumro.io/api/website-analytics/script.js?p=wa_DRu7oiXMoXiW117JsnANN4fb"></script>
   ${extraHead}
 </head>
@@ -577,7 +596,7 @@ function pageShell({ title, description, canonicalUrl, body, extraHead = "", ogT
       ${SITE_LOGO}
       <nav class="site-links" aria-label="Nawigacja">
         <a href="${ARTICLES_PATH}">Artykuły</a>
-        <a href="/historia-polski">Historia Polski</a>
+        <a href="/historia-polski/">Historia Polski</a>
         <a href="https://atlas.swiadek-dziejow.pl" target="_blank" rel="noopener noreferrer">Atlas</a>
         <a class="site-link-cta" href="/o-projekcie">O projekcie</a>
       </nav>
@@ -655,22 +674,27 @@ function renderIndex(articles) {
 ${rest.length ? `<section class="wrap grid-section"><p class="kicker grid-kicker">Wszystkie teksty</p><div class="grid">\n${cards}\n</div></section>` : ""}`;
 
   return pageShell({
-    title: "Artykuły",
+    title: "Artykuły historyczne",
     description: "Dłuższe artykuły historyczne Świadka Dziejów - eseje o ludziach, decyzjach i epokach.",
     canonicalUrl: `${BASE_URL}${ARTICLES_PATH}`,
     ogType: "website",
     bodyClass: "page-index",
     body: `<header class="wrap hero">
-  <p class="kicker">Artykuły historyczne</p>
-  <h1>Dłuższe opowieści o&nbsp;ludziach, decyzjach i&nbsp;epokach.</h1>
-  <p class="lead">Spokojniejsze teksty historyczne: mniej interakcji, więcej narracji, kontekstu i&nbsp;dobrze opowiedzianej historii. Można je czytać jak klasyczne eseje i&nbsp;wracać do nich bez uruchamiania doświadczeń multimedialnych.</p>
+  <h1>Artykuły historyczne</h1>
+  <p class="lead">Eseje o historii Polski i świata. Przeczytaj o początkach państwa Piastów, potopie szwedzkim, polskich kryptologach i odzyskaniu niepodległości.</p>
 </header>
 ${listBlock}`,
   });
 }
 
 function renderArticle(article, articles) {
-  const { html: contentHtml, toc } = processContent(embedYouTube(sanitizeHtml(article.content_html)));
+  const media = articleMedia(article);
+  const { html: contentHtml, toc } = processContent(embedYouTube(sanitizeHtml(media.html)));
+  const description = article.excerpt || stripTags(media.html).slice(0, 180);
+  const image = media.image || firstImageSrc(media.html);
+  const published = isoDate(articleDate(article));
+  const modified = [published, isoDate(article.updated_at)].sort().at(-1);
+  const breadcrumbs = articleBreadcrumbs(article);
   const tocBlock = renderToc(toc);
   const tags = renderTags(article);
   const related = renderRelated(article, articles);
@@ -679,18 +703,22 @@ function renderArticle(article, articles) {
 
   return pageShell({
     title: article.title,
-    description: article.excerpt || stripTags(article.content_html).slice(0, 180),
+    description,
     canonicalUrl: articleUrl(article),
     bodyClass: "page-article",
-    ogImage: article.metadata?.og_image || firstImageSrc(article.content_html),
-    extraHead: articleJsonLd(article),
+    ogImage: image,
+    extraHead: `${articleJsonLd(article, description, image, published, modified)}
+  ${breadcrumbs.schema}
+  ${published ? `<meta property="article:published_time" content="${published}">` : ""}
+  ${modified ? `<meta property="article:modified_time" content="${modified}">` : ""}`,
     body: `<article class="article">
   <header class="wrap article-head">
+    ${breadcrumbs.html}
     <p class="kicker">Artykuł historyczny</p>
     <h1>${escapeHtml(article.title)}</h1>
     ${article.excerpt ? `<p class="article-standfirst">${escapeHtml(article.excerpt)}</p>` : ""}
     <div class="article-meta">
-      <span>${escapeHtml(formatDate(articleDate(article)))}</span>
+      ${published ? `<time datetime="${published}">${escapeHtml(formatDate(published))}</time>` : ""}
       <span class="dot" aria-hidden="true"></span>
       <span>${escapeHtml(readingLabel(article))}</span>
     </div>
@@ -718,7 +746,6 @@ function notFoundPage() {
   return pageShell({
     title: "Nie znaleziono artykułu",
     description: "Nie znaleziono artykułu historycznego.",
-    canonicalUrl: `${BASE_URL}${ARTICLES_PATH}`,
     ogType: "website",
     bodyClass: "page-error",
     body: `<section class="wrap hero error-hero">
@@ -774,7 +801,7 @@ ${items}
 
 function sitemapXml(articles) {
   const urls = [
-    { loc: `${BASE_URL}${ARTICLES_PATH}`, lastmod: new Date().toISOString() },
+    { loc: `${BASE_URL}${ARTICLES_PATH}` },
     ...publicArticles(articles).map((article) => ({
       loc: articleUrl(article),
       lastmod: isoDate(article.updated_at || articleDate(article)),
@@ -843,27 +870,37 @@ async function handleCms(req, res) {
   }
 }
 
-async function handlePublic(req, res, pathname) {
+function redirectCanonical(res, url, pathname) {
+  if (url.pathname === pathname) return false;
+  res.writeHead(301, { Location: pathname + url.search }).end();
+  return true;
+}
+
+async function handlePublic(req, res, url, pathname) {
   const articles = await loadArticles();
 
-  if (pathname === ARTICLES_PATH || pathname === `${ARTICLES_PATH}/`) {
+  if (pathname === ARTICLES_PATH) {
+    if (redirectCanonical(res, url, pathname)) return;
     sendHtml(res, 200, renderIndex(articles));
     return;
   }
 
   if (pathname === `${ARTICLES_PATH}/feed.json`) {
+    if (redirectCanonical(res, url, pathname)) return;
     res.setHeader("Cache-Control", "no-store");
     sendJson(res, 200, feedPayload(articles));
     return;
   }
 
   if (pathname === `${ARTICLES_PATH}/feed.xml`) {
+    if (redirectCanonical(res, url, pathname)) return;
     res.setHeader("Cache-Control", "public, max-age=600");
     sendXml(res, 200, feedXml(articles));
     return;
   }
 
   if (pathname === `${ARTICLES_PATH}/sitemap.xml`) {
+    if (redirectCanonical(res, url, pathname)) return;
     res.setHeader("Cache-Control", "public, max-age=600");
     sendXml(res, 200, sitemapXml(articles));
     return;
@@ -871,12 +908,20 @@ async function handlePublic(req, res, pathname) {
 
   const slugMatch = pathname.match(/^\/artykuly-historyczne\/([^/]+)$/);
   if (slugMatch) {
-    const slug = decodeURIComponent(slugMatch[1]);
+    let slug;
+    try {
+      slug = decodeURIComponent(slugMatch[1]);
+    } catch (error) {
+      if (!(error instanceof URIError)) throw error;
+      sendHtml(res, 404, notFoundPage());
+      return;
+    }
     const article = publicArticles(articles).find((item) => item.slug === slug);
     if (!article) {
       sendHtml(res, 404, notFoundPage());
       return;
     }
+    if (redirectCanonical(res, url, `${ARTICLES_PATH}/${encodeURIComponent(article.slug)}`)) return;
     sendHtml(res, 200, renderArticle(article, articles));
     return;
   }
@@ -895,7 +940,7 @@ async function handler(req, res) {
     }
 
     if (pathname === ARTICLES_PATH || pathname.startsWith(`${ARTICLES_PATH}/`)) {
-      await handlePublic(req, res, pathname);
+      await handlePublic(req, res, url, pathname);
       return;
     }
 
@@ -908,215 +953,6 @@ async function handler(req, res) {
 /* ----------------------------------------------------------------------------
  * Inline styles & progressive-enhancement script
  * ------------------------------------------------------------------------- */
-
-const PAGE_STYLES = `
-:root {
-  color-scheme: dark;
-  --bg: #08070a;
-  --bg-soft: #0e0c11;
-  --fg: #f1ece2;
-  --muted: rgba(241, 236, 226, 0.68);
-  --dim: rgba(241, 236, 226, 0.66);
-  --faint: rgba(241, 236, 226, 0.14);
-  --accent: #d4a054;
-  --accent-bright: #f0c878;
-  --tech: #4ecdc4;
-  --line: rgba(241, 236, 226, 0.09);
-  --accent-line: rgba(212, 160, 84, 0.22);
-  --serif: "Fraunces", Georgia, "Times New Roman", serif;
-  --sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --wrap: min(1140px, calc(100% - 40px));
-  --read: min(720px, calc(100% - 40px));
-}
-* { box-sizing: border-box; }
-.skip-link { position: absolute; top: -80px; left: 16px; z-index: 200; padding: 12px 18px; background: var(--accent-bright); color: #14100a; border-radius: 8px; }
-.skip-link:focus { top: 12px; }
-.editorial-note { color: var(--muted); font-size: 13px; margin-top: 24px; }
-.editorial-note a { color: var(--accent-bright); text-decoration: underline; text-underline-offset: 4px; }
-html { scroll-behavior: smooth; scroll-padding-top: 96px; }
-@media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
-  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
-}
-body {
-  margin: 0;
-  min-height: 100vh;
-  background:
-    radial-gradient(circle at 16% -4%, rgba(212, 160, 84, 0.16), transparent 36rem),
-    radial-gradient(circle at 88% 4%, rgba(78, 205, 196, 0.09), transparent 32rem),
-    var(--bg);
-  color: var(--fg);
-  font-family: var(--sans);
-  font-size: 17px;
-  line-height: 1.7;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
-  overflow-x: hidden;
-}
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 1;
-  pointer-events: none;
-  opacity: .05;
-  mix-blend-mode: overlay;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.8' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-}
-a { color: inherit; text-decoration: none; }
-.wrap { width: var(--wrap); margin-inline: auto; }
-h1, h2, h3 { font-family: var(--serif); font-weight: 600; letter-spacing: -0.015em; }
-
-/* reading progress */
-.reading-progress { position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 60; background: transparent; }
-.reading-progress span { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent-bright), var(--tech)); box-shadow: 0 0 14px rgba(212, 160, 84, .4); transition: width .12s ease-out; }
-.page-index .reading-progress, .page-error .reading-progress { display: none; }
-
-/* header */
-.site-header { position: sticky; top: 0; z-index: 50; backdrop-filter: blur(16px); background: rgba(8, 7, 10, 0.72); border-bottom: 1px solid var(--line); }
-.site-header-inner { display: flex; align-items: center; justify-content: space-between; gap: 18px; min-height: 64px; }
-.brand { display: inline-flex; align-items: center; gap: 12px; }
-.brand-mark { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; font-family: var(--serif); font-weight: 700; font-size: 14px; color: #14100a; background: linear-gradient(135deg, var(--accent-bright), var(--accent)); }
-.brand-name { font-family: var(--serif); font-weight: 600; font-size: 15px; letter-spacing: .01em; }
-.site-links { display: flex; align-items: center; gap: 6px; font-size: 13px; }
-.site-links a { color: var(--muted); padding: 8px 13px; border-radius: 8px; transition: color .2s ease, background .2s ease; }
-.site-links a:hover { color: var(--fg); background: rgba(255, 255, 255, .05); }
-.site-link-cta { color: var(--accent-bright) !important; border: 1px solid var(--accent-line); }
-.site-link-cta:hover { border-color: rgba(240, 200, 120, .5); }
-
-/* hero */
-.kicker { color: var(--accent); text-transform: uppercase; letter-spacing: .34em; font-size: 11px; font-weight: 700; margin: 0 0 18px; font-family: var(--sans); }
-.hero { padding: 92px 0 40px; position: relative; }
-.hero h1 { font-size: clamp(2.6rem, 7vw, 5.4rem); line-height: 1.02; margin: 0; max-width: 16ch; text-wrap: balance; }
-.lead { max-width: 60ch; color: var(--muted); font-size: clamp(1.02rem, 1.6vw, 1.2rem); margin: 26px 0 0; }
-
-/* featured */
-.featured-wrap { padding: 18px 0 8px; }
-.featured-card { display: block; position: relative; padding: clamp(28px, 4vw, 52px); border: 1px solid var(--accent-line); border-radius: 22px; background: linear-gradient(140deg, rgba(212, 160, 84, .14), rgba(255, 255, 255, .03) 42%, rgba(78, 205, 196, .06)); overflow: hidden; transition: transform .3s ease, border-color .3s ease, box-shadow .3s ease; }
-.featured-card::after { content: ""; position: absolute; inset: 0; background: radial-gradient(circle at 82% 0%, rgba(212, 160, 84, .18), transparent 22rem); pointer-events: none; }
-.featured-card:hover { transform: translateY(-4px); border-color: rgba(240, 200, 120, .5); box-shadow: 0 30px 80px rgba(0, 0, 0, .35); }
-.featured-body { position: relative; z-index: 1; max-width: 64ch; }
-.featured-flag { display: inline-block; font-size: 10px; letter-spacing: .26em; text-transform: uppercase; font-weight: 700; color: var(--accent-bright); margin-bottom: 18px; }
-.featured-card h2 { font-size: clamp(1.9rem, 4vw, 3.1rem); line-height: 1.06; margin: 0 0 16px; }
-.featured-card p { color: var(--muted); font-size: 1.06rem; margin: 0 0 22px; max-width: 56ch; }
-.featured-meta { display: flex; gap: 16px; color: var(--dim); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; margin-bottom: 22px; }
-.featured-go { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; color: var(--accent-bright); }
-
-/* grid */
-.grid-section { padding: 46px 0 90px; }
-.grid-kicker { margin-bottom: 22px; }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 18px; }
-.card { position: relative; display: flex; flex-direction: column; min-height: 230px; padding: 26px; border: 1px solid var(--line); border-radius: 18px; background: linear-gradient(150deg, rgba(255, 255, 255, .045), rgba(0, 0, 0, .18)); transition: transform .25s ease, border-color .25s ease, box-shadow .25s ease; }
-.card:hover { transform: translateY(-4px); border-color: var(--accent-line); box-shadow: 0 22px 60px rgba(0, 0, 0, .3); }
-.card-meta { display: flex; align-items: center; gap: 10px; color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .16em; margin-bottom: 16px; }
-.dot { width: 4px; height: 4px; border-radius: 50%; background: var(--accent); opacity: .6; }
-.card h3 { font-size: 1.42rem; line-height: 1.14; margin: 0 0 12px; }
-.card p { margin: 0; color: var(--muted); font-size: .95rem; line-height: 1.6; }
-.card-go { margin-top: auto; padding-top: 16px; color: var(--accent); font-size: 1.1rem; transition: transform .25s ease; }
-.card:hover .card-go { transform: translateX(4px); }
-.empty { margin: 30px auto 80px; padding: 36px; border: 1px dashed var(--accent-line); border-radius: 18px; color: var(--muted); background: rgba(255, 255, 255, .025); text-align: center; }
-
-/* article */
-.article-head { padding: 84px 0 0; max-width: 56rem; }
-.article-head h1 { font-size: clamp(2.3rem, 5.4vw, 4rem); line-height: 1.04; margin: 0; max-width: 20ch; text-wrap: balance; }
-.article-standfirst { color: var(--muted); font-size: clamp(1.1rem, 2vw, 1.3rem); line-height: 1.6; margin: 22px 0 0; max-width: 54ch; font-family: var(--serif); font-weight: 400; }
-.article-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; color: var(--dim); font-size: 12px; text-transform: uppercase; letter-spacing: .16em; margin: 28px 0 0; }
-.tag-row { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 22px 0 0; }
-.tag { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--faint); border-radius: 999px; padding: 5px 12px; }
-
-.article-body { margin-top: 48px; }
-.article-body.has-toc { display: grid; grid-template-columns: 1fr; gap: 0; }
-@media (min-width: 1040px) {
-  .article-body.has-toc { grid-template-columns: 230px minmax(0, 1fr); gap: 56px; align-items: start; width: min(980px, calc(100% - 40px)); }
-}
-.toc-col { display: none; }
-@media (min-width: 1040px) { .toc-col { display: block; } }
-.toc { position: sticky; top: 92px; border-left: 1px solid var(--accent-line); padding-left: 18px; }
-.toc-title { font-size: 10px; letter-spacing: .24em; text-transform: uppercase; color: var(--dim); margin: 0 0 14px; }
-.toc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.toc-item a { color: var(--muted); font-size: 13px; line-height: 1.4; transition: color .2s ease; }
-.toc-item a:hover, .toc-item.is-active a { color: var(--accent-bright); }
-.toc-l3 a { padding-left: 14px; font-size: 12px; color: var(--dim); }
-
-.content { color: rgba(241, 236, 226, .85); font-size: 1.12rem; line-height: 1.82; width: var(--read); margin-inline: auto; }
-.article-body.has-toc .content { width: auto; margin-inline: 0; }
-.content > p:first-of-type { font-size: 1.24rem; line-height: 1.7; color: rgba(241, 236, 226, .94); }
-.content > p:first-of-type::first-letter { font-family: var(--serif); font-weight: 700; float: left; font-size: 3.6rem; line-height: .82; padding: 6px 14px 0 0; color: var(--accent-bright); }
-.content h2, .content h3 { color: var(--fg); line-height: 1.16; margin: 2.2em 0 .65em; position: relative; }
-.content h2 { font-size: clamp(1.7rem, 3vw, 2.2rem); }
-.content h3 { font-size: 1.4rem; }
-.heading-anchor { position: absolute; left: -1.1em; color: var(--accent); opacity: 0; text-decoration: none; transition: opacity .2s ease; font-family: var(--sans); }
-.content-heading:hover .heading-anchor { opacity: .6; }
-.content p, .content ul, .content ol, .content blockquote { margin: 1.2em 0; }
-.content ul, .content ol { padding-left: 1.3rem; }
-.content li { margin: .5em 0; }
-.content li::marker { color: var(--accent); }
-.content blockquote { border-left: 3px solid var(--accent); padding: 6px 0 6px 22px; margin-left: 0; color: var(--fg); font-family: var(--serif); font-size: 1.28rem; line-height: 1.5; font-style: italic; }
-.content a { color: var(--accent-bright); text-decoration: underline; text-decoration-color: rgba(240, 200, 120, .35); text-underline-offset: 4px; }
-.content a:hover { text-decoration-color: var(--accent-bright); }
-.content .film-link { display: inline-flex; align-items: center; gap: 10px; margin-top: .4rem; padding: 13px 20px; border: 1px solid var(--accent-line); border-radius: 12px; background: rgba(212, 160, 84, .1); color: var(--accent-bright); text-decoration: none; font-weight: 700; font-size: .95rem; }
-.content .film-link:hover { border-color: rgba(240, 200, 120, .6); background: rgba(212, 160, 84, .16); }
-.content img, .content video, .content iframe { max-width: 100%; border-radius: 14px; border: 1px solid var(--line); background: #050505; }
-.content iframe { width: 100%; min-height: 0; aspect-ratio: 16 / 9; }
-.content figure { margin: 1.6em 0; }
-.content figcaption { color: var(--dim); font-size: .85rem; margin-top: 8px; text-align: center; }
-.yt-embed { margin: 1.9em 0; }
-.yt-frame { display: block; position: relative; width: 100%; aspect-ratio: 16 / 9; padding: 0; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; cursor: pointer; background: #000; }
-.yt-thumb { width: 100%; height: 100%; object-fit: cover; opacity: .8; transition: opacity .3s ease, transform .6s var(--ease, ease); border: 0; border-radius: 0; }
-.yt-frame:hover .yt-thumb, .yt-frame:focus-visible .yt-thumb { opacity: 1; transform: scale(1.04); }
-.yt-frame::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,.1), rgba(0,0,0,.35)); pointer-events: none; }
-.yt-play { position: absolute; inset: 0; display: grid; place-items: center; z-index: 1; }
-.yt-play .yt-btn { fill: #21201f; opacity: .82; transition: fill .2s ease, opacity .2s ease; }
-.yt-play svg { filter: drop-shadow(0 6px 18px rgba(0, 0, 0, .5)); transition: transform .2s ease; }
-.yt-frame:hover .yt-btn, .yt-frame:focus-visible .yt-btn { fill: #ff0000; opacity: 1; }
-.yt-frame:hover .yt-play svg, .yt-frame:focus-visible .yt-play svg { transform: scale(1.08); }
-.yt-iframe { display: block; width: 100%; aspect-ratio: 16 / 9; min-height: 0; border: 1px solid var(--line); border-radius: 16px; background: #000; margin: 1.9em 0; }
-@media (max-width: 700px) { .content iframe, .yt-iframe { min-height: 0; } }
-.end-mark { text-align: center; color: var(--accent); font-size: 1.6rem; margin: 2.4em 0 0; opacity: .7; }
-
-.article-foot { margin: 56px auto 0; padding-top: 28px; border-top: 1px solid var(--line); max-width: 56rem; }
-.share { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
-.share-label { font-size: 11px; text-transform: uppercase; letter-spacing: .2em; color: var(--dim); }
-.share-link { font-size: 13px; color: var(--muted); border: 1px solid var(--faint); border-radius: 999px; padding: 8px 16px; transition: color .2s ease, border-color .2s ease; }
-.share-link:hover { color: var(--accent-bright); border-color: var(--accent-line); }
-
-/* related */
-.related { margin: 80px auto 100px; max-width: 56rem; }
-.related-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-top: 18px; }
-.related-card { display: flex; flex-direction: column; gap: 8px; padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, .025); transition: transform .25s ease, border-color .25s ease; }
-.related-card:hover { transform: translateY(-3px); border-color: var(--accent-line); }
-.related-date { font-size: 10px; text-transform: uppercase; letter-spacing: .18em; color: var(--dim); }
-.related-title { font-family: var(--serif); font-size: 1.08rem; line-height: 1.2; color: var(--fg); }
-
-/* error */
-.error-hero { padding-bottom: 120px; }
-.back-cta { display: inline-block; margin-top: 14px; color: var(--accent-bright); border: 1px solid var(--accent-line); border-radius: 999px; padding: 12px 22px; font-weight: 600; }
-.back-cta:hover { border-color: rgba(240, 200, 120, .6); }
-
-/* footer */
-.site-footer { border-top: 1px solid var(--line); margin-top: 40px; padding: 44px 0 30px; background: linear-gradient(180deg, transparent, rgba(212, 160, 84, .03)); }
-.site-footer-inner { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 24px; }
-.footer-brand { font-family: var(--serif); font-size: 1.3rem; margin: 0 0 6px; }
-.footer-note { color: var(--dim); margin: 0; max-width: 40ch; font-size: .95rem; }
-.footer-links { display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
-.footer-links a { color: var(--muted); }
-.footer-links a:hover { color: var(--accent-bright); }
-.footer-meta { color: var(--dim); font-size: 12px; margin-top: 30px; padding-top: 20px; border-top: 1px solid var(--line); }
-.footer-social { display: flex; gap: 10px; margin-top: 16px; }
-.footer-social a { width: 40px; height: 40px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 11px; color: var(--muted); transition: color .2s ease, border-color .2s ease, transform .2s ease, background .2s ease; }
-.footer-social a:hover { color: var(--fg); border-color: var(--accent-line); transform: translateY(-2px); background: rgba(255, 255, 255, .04); }
-.footer-social svg { width: 19px; height: 19px; }
-
-@media (max-width: 720px) {
-  body { font-size: 16px; }
-  .site-links { gap: 2px; font-size: 12px; }
-  .site-links a { padding: 7px 9px; }
-  .site-links a[href="/historia-polski"], .site-links a[href^="https://atlas"] { display: none; }
-  .hero { padding-top: 56px; }
-  .article-head { padding-top: 52px; }
-  .content > p:first-of-type::first-letter { font-size: 3rem; }
-}
-`;
 
 const PAGE_SCRIPT = `
 (function () {
