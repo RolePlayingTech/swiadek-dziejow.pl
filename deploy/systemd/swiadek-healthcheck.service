@@ -1,0 +1,10 @@
+[Unit]
+Description=Swiadek Dziejow HTTP/Disk/Backup Healthcheck & Auto-Heal
+After=network.target nginx.service
+
+[Service]
+Type=oneshot
+User=root
+EnvironmentFile=-/etc/swiadek-healthcheck.env
+ExecStart=/usr/local/sbin/swiadek-healthcheck.sh
+SyslogIdentifier=swiadek-healthcheck

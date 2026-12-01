@@ -38,8 +38,8 @@ function sha256Hex(content) {
   return crypto.createHash("sha256").update(content).digest("hex");
 }
 
-async function atomicWrite(targetPath, content, mode = 0o600) {
-  await fs.mkdir(path.dirname(targetPath), { recursive: true, mode: 0o700 });
+async function atomicWrite(targetPath, content, mode = 0o660) {
+  await fs.mkdir(path.dirname(targetPath), { recursive: true, mode: 0o2770 });
   const tmp = `${targetPath}.${process.pid}.${Date.now()}.${crypto.randomUUID()}.tmp`;
   let handle = null;
   try {
@@ -106,7 +106,7 @@ async function main() {
   if (opts.restoreFrom) {
     const target = opts.target || opts.source;
     const backup = await readAndValidateArticles(opts.restoreFrom);
-    await atomicWrite(target, backup.raw, 0o640);
+    await atomicWrite(target, backup.raw, 0o660);
     const restored = await readAndValidateArticles(target);
     if (restored.sha256 !== backup.sha256) {
       throw new Error("Post-restore SHA-256 verification failed.");
@@ -130,8 +130,8 @@ async function main() {
   const backupName = `articles-${stamp}-${source.sha256.slice(0, 8)}.json`;
   const backupPath = path.join(opts.backupDir, backupName);
 
-  await atomicWrite(backupPath, source.raw, 0o600);
-  await atomicWrite(`${backupPath}.sha256`, `${source.sha256}  ${backupName}\n`, 0o600);
+  await atomicWrite(backupPath, source.raw, 0o660);
+  await atomicWrite(`${backupPath}.sha256`, `${source.sha256}  ${backupName}\n`, 0o660);
   await pruneOldBackups(opts.backupDir, opts.keep);
 
   if (opts.migrateTo) {
@@ -148,8 +148,8 @@ async function main() {
       );
     }
 
-    await fs.mkdir(path.dirname(opts.migrateTo), { recursive: true, mode: 0o750 });
-    await atomicWrite(opts.migrateTo, source.raw, 0o640);
+    await fs.mkdir(path.dirname(opts.migrateTo), { recursive: true, mode: 0o2770 });
+    await atomicWrite(opts.migrateTo, source.raw, 0o660);
     const verified = await readAndValidateArticles(opts.migrateTo);
     if (verified.sha256 !== source.sha256) {
       throw new Error("Migration SHA-256 verification failed.");
