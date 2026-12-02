@@ -25,3 +25,12 @@
 - Zachowaj 100% istniejących publicznych adresów URL artykułów (w razie jawnej zmiany sluga utrzymuj `301` z `previous_slugs`).
 - Mumro nie jest wymagane do publikacji treści na portalu — artykuły można dodawać bezpośrednio do produkcyjnego pliku JSON CMS (z ilustracjami w `html/assets/articles/`), zachowując zgodność kontraktu `/api/mumro/articles` i skryptu analityki `wa_DRu7oiXMoXiW117JsnANN4fb`.
 - Po zakończeniu zadania wypełnij [szablon handoffu](docs/agent/handoff.md) i w razie zmian architektonicznych dopisz wpis do [logu decyzji](docs/agent/decisions.md). Nigdy nie oznaczaj testu jako `PASS`, jeśli wykonano jedynie analizę statyczną.
+
+## Osąd techniczny i malejące korzyści
+
+- Zacznij od realnego wymagania, błędu lub udokumentowanego ryzyka. Wybieraj najprostsze niezawodne rozwiązanie zgodne z istniejącymi wzorcami; preferencja stylistyczna nie jest błędem.
+- Przed nietrywialnym refaktorem, nową abstrakcją, zależnością lub dodatkowym zabezpieczeniem oceń konkretną korzyść, prostszą alternatywę (również brak zmiany) i koszt utrzymania oraz regresji. Nie cofaj uzasadnionych decyzji poprzedniego agenta bez nowych dowodów.
+- W audycie oddziel błędy i istotne ryzyka od opcjonalnych pomysłów. Nie wymyślaj problemów ani nie wdrażaj automatycznie wszystkich sugestii. Preferuj skupione zmiany i testy proporcjonalne do ryzyka.
+- Zakończ iterację po spełnieniu kryteriów akceptacji i obowiązujących bramek jakości, gdy brak istotnej dalszej korzyści. W istniejącym PR/handoff krótko uzasadnij zakończenie lub odłóż zasadne dalsze prace. Audyt bez zmian jest poprawnym wynikiem.
+- Nie oznacza to pomijania wymaganych testów, bezpieczeństwa, poprawności, dostępności, integralności danych, uzgodnionych prac architektonicznych ani zgód. Autonomia obejmuje decyzję, czego nie zmieniać.
+- Zachowaj dokładność historyczną, źródła, kontrakty CMS i istniejące bramki wdrożeniowe.
