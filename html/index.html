@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Świadek Dziejów – historia Polski, filmy i artykuły</title>
-  <meta name="description" content="Odkrywaj historię Polski i świata. Zobacz interaktywną chronologię, atlas i filmy historyczne, przeczytaj artykuły i poćwicz analizę źródeł na przykładzie Biskupina.">
+  <meta name="description" content="Odkrywaj historię Polski i świata: interaktywna oś 22 epok, atlas 3D, historia technologii, symulacje, eseje, filmy i warsztat czytania źródeł.">
   <meta name="theme-color" content="#08070a">
   <meta name="robots" content="index, follow, max-image-preview:large">
   <link rel="canonical" href="https://swiadek-dziejow.pl/">
@@ -24,13 +24,16 @@
   <meta name="twitter:description" content="Odkrywaj historię Polski i świata. Interaktywna chronologia, atlas, eseje i filmy historyczne.">
   <meta name="twitter:image" content="https://swiadek-dziejow.pl/assets/hero_bg-social.jpg">
   <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="preload" href="/assets/fonts/fraunces-normal-pl.woff2" as="font" type="font/woff2" crossorigin="anonymous">
+  <link rel="preload" href="/assets/fonts/inter-normal-pl.woff2" as="font" type="font/woff2" crossorigin="anonymous">
+  <link rel="preload" as="image" href="/assets/hero_bg.webp" fetchpriority="high">
   <script>document.documentElement.classList.add("js-nav");</script>
   <link rel="stylesheet" href="/assets/fonts.css?v=75203cbb7a14">
-  <link rel="stylesheet" href="/assets/home.css?v=20261201c">
+  <link rel="stylesheet" href="/assets/home.css?v=20261222">
   <link rel="alternate" type="application/rss+xml" title="Świadek Dziejów – artykuły" href="/artykuly-historyczne/feed.xml">
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://swiadek-dziejow.pl/#organization","name":"Świadek Dziejów","url":"https://swiadek-dziejow.pl/","logo":{"@type":"ImageObject","url":"https://swiadek-dziejow.pl/assets/hero_bg-social.jpg"},"sameAs":["https://www.youtube.com/@swiadek_dziejow","https://www.instagram.com/swiadek_dziejow/","https://www.facebook.com/profile.php?id=61588448017737"],"founder":{"@id":"https://swiadek-dziejow.pl/o-projekcie#autor"}},{"@type":"WebSite","@id":"https://swiadek-dziejow.pl/#website","name":"Świadek Dziejów","url":"https://swiadek-dziejow.pl/","inLanguage":"pl-PL","publisher":{"@id":"https://swiadek-dziejow.pl/#organization"},"creator":{"@type":"Person","@id":"https://swiadek-dziejow.pl/o-projekcie#autor","name":"Grzegorz Stuczyński","alternateName":"roleplayinglife","url":"https://swiadek-dziejow.pl/o-projekcie#autor"}},{"@type":"VideoObject","name":"33 000 km do zagłady w 24h: Szalona podróż rosyjskiej floty pod Cuszimę (1904–1905)","description":"Dokument historyczny na mapach satelitarnych przedstawiający 224-dniową wyprawę rosyjskiej II Eskadry Pacyfiku wokół Afryki oraz bitwę pod Cuszimą.","thumbnailUrl":["https://swiadek-dziejow.pl/assets/articles/ii-eskadra-pacyfiku-bitwa-pod-cuszima-1904-1905-social.jpg"],"uploadDate":"2026-12-01T10:26:43+00:00","duration":"PT6M6S","contentUrl":"https://www.youtube.com/watch?v=Bd5HwWzBNY0","embedUrl":"https://www.youtube-nocookie.com/embed/Bd5HwWzBNY0","inLanguage":"pl-PL"},{"@type":"VideoObject","name":"5 NAJBARDZIEJ PECHOWYCH miejsc na świecie (Gdy geografia mówi: NIE)","description":"Dokument historyczny na mapach satelitarnych o Centralii, Atolu Bikini, wyspie Montserrat, Mujnaku nad Morzem Aralskim i Belgradzie.","thumbnailUrl":["https://swiadek-dziejow.pl/assets/articles/5-najbardziej-pechowych-miejsc-na-swiecie-social.jpg"],"uploadDate":"2026-11-30T21:58:36+00:00","duration":"PT9M28S","contentUrl":"https://www.youtube.com/watch?v=YEE7k9hQVOI","embedUrl":"https://www.youtube-nocookie.com/embed/YEE7k9hQVOI","inLanguage":"pl-PL"},{"@type":"VideoObject","name":"Polska za Kazimierza Wielkiego","description":"Film historyczny Świadka Dziejów o Polsce w czasach Kazimierza Wielkiego.","thumbnailUrl":["https://swiadek-dziejow.pl/assets/film-kazimierz-wielki.jpg"],"uploadDate":"2026-03-01","duration":"PT4M55S","contentUrl":"https://www.youtube.com/watch?v=sAvimujndDU","embedUrl":"https://www.youtube-nocookie.com/embed/sAvimujndDU","inLanguage":"pl-PL"}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://swiadek-dziejow.pl/#organization","name":"Świadek Dziejów","url":"https://swiadek-dziejow.pl/","logo":{"@type":"ImageObject","url":"https://swiadek-dziejow.pl/assets/hero_bg-social.jpg"},"sameAs":["https://www.youtube.com/@swiadek_dziejow","https://www.instagram.com/swiadek_dziejow/","https://www.facebook.com/profile.php?id=61588448017737"],"founder":{"@id":"https://swiadek-dziejow.pl/o-projekcie#autor"}},{"@type":"WebSite","@id":"https://swiadek-dziejow.pl/#website","name":"Świadek Dziejów","url":"https://swiadek-dziejow.pl/","inLanguage":"pl-PL","publisher":{"@id":"https://swiadek-dziejow.pl/#organization"},"creator":{"@type":"Person","@id":"https://swiadek-dziejow.pl/o-projekcie#autor","name":"Grzegorz Stuczyński","alternateName":"roleplayinglife","url":"https://swiadek-dziejow.pl/o-projekcie#autor"},"potentialAction":{"@type":"SearchAction","target":{"@type":"EntryPoint","urlTemplate":"https://swiadek-dziejow.pl/artykuly-historyczne?q={search_term_string}"},"query-input":"required name=search_term_string"}},{"@type":"VideoObject","name":"33 000 km do zagłady w 24h: Szalona podróż rosyjskiej floty pod Cuszimę (1904–1905)","description":"Dokument historyczny na mapach satelitarnych przedstawiający 224-dniową wyprawę rosyjskiej II Eskadry Pacyfiku wokół Afryki oraz bitwę pod Cuszimą.","thumbnailUrl":["https://swiadek-dziejow.pl/assets/articles/ii-eskadra-pacyfiku-bitwa-pod-cuszima-1904-1905-social.jpg"],"uploadDate":"2026-12-01T10:26:43+00:00","duration":"PT6M6S","contentUrl":"https://www.youtube.com/watch?v=Bd5HwWzBNY0","embedUrl":"https://www.youtube-nocookie.com/embed/Bd5HwWzBNY0","inLanguage":"pl-PL"},{"@type":"VideoObject","name":"5 NAJBARDZIEJ PECHOWYCH miejsc na świecie (Gdy geografia mówi: NIE)","description":"Dokument historyczny na mapach satelitarnych o Centralii, Atolu Bikini, wyspie Montserrat, Mujnaku nad Morzem Aralskim i Belgradzie.","thumbnailUrl":["https://swiadek-dziejow.pl/assets/articles/5-najbardziej-pechowych-miejsc-na-swiecie-social.jpg"],"uploadDate":"2026-11-30T21:58:36+00:00","duration":"PT9M28S","contentUrl":"https://www.youtube.com/watch?v=YEE7k9hQVOI","embedUrl":"https://www.youtube-nocookie.com/embed/YEE7k9hQVOI","inLanguage":"pl-PL"},{"@type":"VideoObject","name":"Polska za Kazimierza Wielkiego","description":"Film historyczny Świadka Dziejów o Polsce w czasach Kazimierza Wielkiego.","thumbnailUrl":["https://swiadek-dziejow.pl/assets/articles/polska-za-kazimierza-wielkiego-reformy-zamki-akademia-krakowska-social.jpg"],"uploadDate":"2026-03-01T00:00:00+01:00","duration":"PT4M55S","contentUrl":"https://www.youtube.com/watch?v=sAvimujndDU","embedUrl":"https://www.youtube-nocookie.com/embed/sAvimujndDU","inLanguage":"pl-PL"}]}</script>
   <script async src="https://app.mumro.io/api/website-analytics/script.js?p=wa_DRu7oiXMoXiW117JsnANN4fb"></script>
-  <script defer src="/assets/sd-analytics.js?v=20261201"></script>
+  <script defer src="/assets/sd-analytics.js?v=20261222"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Przejdź do treści</a>
@@ -109,7 +112,7 @@
       <div class="wrap">
         <div class="stats">
           <div class="stat reveal"><div class="stat-num text-gradient">22</div><div class="stat-label">Rozdziały historii Polski</div></div>
-          <div class="stat reveal d1"><div class="stat-num text-gradient">3</div><div class="stat-label">Formy: mapa, tekst, film</div></div>
+          <div class="stat reveal d1"><div class="stat-num text-gradient">5</div><div class="stat-label">Form: mapa, tekst, film, gry, warsztat</div></div>
           <div class="stat reveal d2"><div class="stat-num text-gradient">1</div><div class="stat-label">Literacki narrator</div></div>
           <div class="stat reveal d3"><div class="stat-num text-gradient">0 zł</div><div class="stat-label">Dostęp do materiałów</div></div>
         </div>
@@ -138,8 +141,8 @@
       <div class="showcase-inner">
         <div class="showcase-card">
           <div class="eyebrow reveal"><span class="num">02</span><span class="rule" aria-hidden="true"></span><span class="label">Historia Polski · 22 epoki</span></div>
-          <span class="badge-live reveal"><span class="pulse" aria-hidden="true"></span>966–1989 · 22 rozdziały</span>
-          <h2 class="reveal d1"><span class="text-gradient">Historia Polski</span><span class="sub">od początków państwa po III RP</span></h2>
+          <span class="badge-live reveal"><span class="pulse" aria-hidden="true"></span>V–X w. – 1989 · 22 rozdziały</span>
+          <h2 class="reveal d1"><span class="text-gradient">Historia Polski</span><span class="sub">od czasów przed chrztem po III RP</span></h2>
           <p class="reveal d2">Dwadzieścia dwa rozdziały, które przewijasz jak film – od świata przed chrztem w&nbsp;966 roku po narodziny III Rzeczypospolitej. Mieszko, Grunwald, potop, rozbiory, Solidarność. Stałem przy każdym z&nbsp;tych momentów i&nbsp;pamiętam, jak pachniało wtedy powietrze.</p>
           <a class="btn btn-primary reveal d3" href="/historia-polski/">Otwórz interaktywną historię Polski <span class="arrow" aria-hidden="true">→</span></a>
         </div>
@@ -181,7 +184,7 @@
       <div class="showcase-inner">
         <div class="showcase-card">
           <div class="eyebrow tech reveal"><span class="num">04</span><span class="rule" aria-hidden="true"></span><span class="label">Historia Technologii · 10 epok</span></div>
-          <span class="badge-live tech reveal"><span class="pulse" aria-hidden="true"></span>3,3 mln lat · 60 przełomów</span>
+          <span class="badge-live tech reveal"><span class="pulse" aria-hidden="true"></span>3,3 mln lat · 71 wydarzeń · 67 wynalazków</span>
           <h2 class="reveal d1"><span class="text-gradient-tech">Historia technologii</span><span class="sub">od koła po sztuczną inteligencję</span></h2>
           <p class="reveal d2">Prześledź rozwój wynalazków od kamiennych narzędzi po sztuczną inteligencję. Dziesięć epok, monografie przełomów i&nbsp;drzewo zależności pokazują, jak druk, para i&nbsp;półprzewodniki zmieniały codzienność.</p>
           <a class="btn btn-primary reveal d3" href="/historia-technologii">Odkrywaj historię technologii <span class="arrow" aria-hidden="true">→</span></a>
@@ -244,6 +247,75 @@
           </a>
         </div>
         <a class="articles-all" href="/artykuly-historyczne">Przejdź do wszystkich esejów <span class="arrow" aria-hidden="true">→</span></a>
+      </div>
+    </section>
+
+    <!-- ============ ZACZNIJ TUTAJ / ŚCIEŻKI TEMATYCZNE (#38) ============ -->
+    <section class="section curation" id="zacznij-tutaj" aria-labelledby="curationTitle">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="eyebrow"><span class="rule" aria-hidden="true"></span><span class="label">Zacznij tutaj · Wybór redakcji</span></div>
+          <h2 id="curationTitle">Od czego zacząć<br><span class="text-gradient">podróż po źródłach?</span></h2>
+          <p>Cztery teksty wprowadzające w&nbsp;kluczowe tematy portalu oraz trzy ścieżki łączące eseje, osie czasu, mapę 3D i&nbsp;symulacje historyczne.</p>
+        </div>
+        <div class="curation-grid">
+          <a class="curation-card" href="/artykuly-historyczne/polska-przed-chrztem-jak-powstawalo-panstwo-piastow">
+            <span class="curation-cat">Historia Polski · Początki</span>
+            <h3>Polska przed chrztem. Jak powstawało państwo Piastów</h3>
+            <p>Co mówią wykopaliska grodów, dendrochronologia i&nbsp;najstarsze zapiski o&nbsp;świecie przed 966&nbsp;rokiem.</p>
+            <span class="curation-go">Czytaj esej <span aria-hidden="true">→</span></span>
+          </a>
+          <a class="curation-card" href="/artykuly-historyczne/potop-szwedzki-1655-1660-jak-rzeczpospolita-ocalala">
+            <span class="curation-cat">Historia Polski · XVII wiek</span>
+            <h3>Potop szwedzki 1655–1660. Jak Rzeczpospolita ocalała</h3>
+            <p>Anatomia kryzysu państwa, obrony Krakowa i&nbsp;Jasnej Góry oraz zwrotu wojennego bez uproszczeń.</p>
+            <span class="curation-go">Czytaj esej <span aria-hidden="true">→</span></span>
+          </a>
+          <a class="curation-card" href="/artykuly-historyczne/zapomniani-pogromcy-enigmy-jak-trzej-polacy-zamali-szyfr-ktory-mia-byc-nie-do-zamania">
+            <span class="curation-cat">Kryptologia · XX wiek</span>
+            <h3>Zapomniani pogromcy Enigmy</h3>
+            <p>Jak Marian Rejewski, Jerzy Różycki i&nbsp;Henryk Zygalski złamali niemiecki szyfr metodami matematycznymi.</p>
+            <span class="curation-go">Czytaj esej <span aria-hidden="true">→</span></span>
+          </a>
+          <a class="curation-card" href="/artykuly-historyczne/ii-eskadra-pacyfiku-bitwa-pod-cuszima-1904-1905">
+            <span class="curation-cat">Historia świata · Mapy</span>
+            <h3>33 000 km pod Cuszimę (1904–1905)</h3>
+            <p>Rekonstrukcja 224-dniowego rejsu II Eskadry Pacyfiku i&nbsp;oddzielenie raportów komisji od marynarskich legend.</p>
+            <span class="curation-go">Czytaj esej <span aria-hidden="true">→</span></span>
+          </a>
+        </div>
+        <div class="paths-block">
+          <p class="paths-title">Ścieżki tematyczne przez ekosystem</p>
+          <div class="paths-grid">
+            <div class="path-card">
+              <h3>Początki Polski i&nbsp;krytyka źródeł</h3>
+              <p>Od pradziejowej osady w&nbsp;Biskupinie po wczesne państwo Piastów i&nbsp;ćwiczenie oceny dowodów.</p>
+              <div class="path-links">
+                <a href="/historia-polski/przed-chrztem/">Rozdział przed 966</a>
+                <a href="/artykuly-historyczne/biskupin-nie-byl-praslowianska-stolica">Esej o Biskupinie</a>
+                <a href="/warsztat-historyczny">Warsztat źródeł</a>
+              </div>
+            </div>
+            <div class="path-card">
+              <h3>Rzeczpospolita i&nbsp;sztuka wojny</h3>
+              <p>Sprawdź realia oblężeń, dawnej balistyki i&nbsp;strategicznych zwrotów na mapie świata.</p>
+              <div class="path-links">
+                <a href="/historia-polski/potop/">Potop (oś czasu)</a>
+                <a href="/wielki-trebusz">Wielki Trebusz 3D</a>
+                <a href="https://atlas.swiadek-dziejow.pl" target="_blank" rel="noopener noreferrer">Atlas 3D</a>
+              </div>
+            </div>
+            <div class="path-card">
+              <h3>Technologia, gospodarka i&nbsp;XX wiek</h3>
+              <p>Połącz historię przełomów naukowych z&nbsp;symulacją hiperinflacji 1923 i&nbsp;historią Enigmy.</p>
+              <div class="path-links">
+                <a href="/historia-technologii/era-atomowa-i-kosmiczna">Era atomowa i Enigma</a>
+                <a href="/historia-polski/enigma/">Rozdział Enigma</a>
+                <a href="/milionerzy-1923">Milionerzy 1923</a>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -328,6 +400,7 @@
             <a href="/artykuly-historyczne">Artykuły historyczne</a>
             <a href="/warsztat-historyczny">Warsztat historyczny</a>
             <a href="/o-projekcie">O projekcie i autorze</a>
+            <a href="/o-projekcie#prywatnosc">Prywatność i analityka</a>
             <a href="#filmy">Wybrane filmy</a>
           </div>
           <div class="footer-col">
@@ -343,6 +416,6 @@
     </div>
   </footer>
 
-  <script src="/assets/home.js?v=870a498c03cf" defer></script>
+  <script src="/assets/home.js?v=20261222" defer></script>
 </body>
 </html>
