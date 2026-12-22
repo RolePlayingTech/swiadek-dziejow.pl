@@ -133,7 +133,7 @@
       const custom = strOpt(window.__SWIADEK_METRICS_URL__).trim();
       if (
         custom &&
-        (custom.startsWith("/") ||
+        ((custom.startsWith("/") && !custom.startsWith("//")) ||
           custom.startsWith("https://" + MAIN + "/") ||
           /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//.test(custom))
       ) {

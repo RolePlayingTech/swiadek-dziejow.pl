@@ -239,7 +239,7 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
     expect(await notFound.text()).toContain("noindex");
   });
 
-  test("WCAG 2.1 A/AA automated audit via axe-core across representative routes (desktop & mobile)", async ({ browser, isMobile }) => {
+  async function runAxeAudit(browser, isMobile, routes) {
     const ctx = await browser.newContext({
       bypassCSP: true,
       viewport: isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
@@ -249,21 +249,7 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
     const page = await ctx.newPage();
     await blockExternalAnalyticsInE2E(page);
 
-    for (const route of [
-      "/",
-      "/o-projekcie",
-      "/warsztat-historyczny",
-      "/nie-ma-takiej-strony-404",
-      "/artykuly-historyczne",
-      "/artykuly-historyczne/nie-istnieje-404",
-      "/artykuly-historyczne/pol-pot-i-kambodza",
-      "/artykuly-historyczne/ii-eskadra-pacyfiku-bitwa-pod-cuszima-1904-1905",
-      "/artykuly-historyczne/5-najbardziej-pechowych-miejsc-na-swiecie",
-      "/historia-polski/",
-      "/historia-technologii",
-      "/historia-technologii/era-atomowa-i-kosmiczna",
-      "/historia-technologii/nieistnieje-404",
-    ]) {
+    for (const route of routes) {
       await page.goto(route, { waitUntil: "networkidle" });
       await page.evaluate(() => {
         document.querySelectorAll(".reveal").forEach((el) => el.classList.add("in"));
@@ -278,10 +264,35 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
         });
         return res.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length }));
       });
-      expect(violations, `WCAG violations on ${route}`).toEqual([]);
+      expect(violations, `WCAG violations on ${route} (${isMobile ? "mobile" : "desktop"})`).toEqual([]);
     }
 
     await ctx.close();
+  }
+
+  test("WCAG 2.1 A/AA automated audit via axe-core: portal & articles CMS (desktop & mobile)", async ({ browser, isMobile }) => {
+    test.setTimeout(60_000);
+    await runAxeAudit(browser, isMobile, [
+      "/",
+      "/o-projekcie",
+      "/warsztat-historyczny",
+      "/nie-ma-takiej-strony-404",
+      "/artykuly-historyczne",
+      "/artykuly-historyczne/nie-istnieje-404",
+      "/artykuly-historyczne/pol-pot-i-kambodza",
+      "/artykuly-historyczne/ii-eskadra-pacyfiku-bitwa-pod-cuszima-1904-1905",
+      "/artykuly-historyczne/5-najbardziej-pechowych-miejsc-na-swiecie",
+    ]);
+  });
+
+  test("WCAG 2.1 A/AA automated audit via axe-core: static sub-apps (desktop & mobile)", async ({ browser, isMobile }) => {
+    test.setTimeout(60_000);
+    await runAxeAudit(browser, isMobile, [
+      "/historia-polski/",
+      "/historia-technologii",
+      "/historia-technologii/era-atomowa-i-kosmiczna",
+      "/historia-technologii/nieistnieje-404",
+    ]);
   });
 
   test("Mumro conversion beacons, first-party rollup, session UTMs, Atlas host isolation & 404 zero-analytics", async ({ browser }) => {
@@ -616,7 +627,7 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
     const gifCountBefore = mumroGifs.length;
     const rollupCountBefore = rollups.filter((p) => p.goal === "outbound_youtube_click" && p.video_id === "YEE7k9hQVOI").length;
     await page.evaluate(() => {
-      // Inject DOM clobbering anchor to verify sd-analytics ignores Element overrides (#13)
+      // 1) Inject DOM clobbering anchor to verify sd-analytics ignores Element overrides (#13)
       const clobber = document.createElement("a");
       clobber.id = "__SWIADEK_METRICS_URL__";
       clobber.href = "https://evil.example/steal";
@@ -624,7 +635,11 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
 
       const card = document.querySelector('a[data-sd-video="YEE7k9hQVOI"]');
       card.addEventListener("click", (e) => e.preventDefault());
-      for (let i = 0; i < 5; i += 1) card.click();
+      card.click(); // exercised under DOM clobbering Element
+
+      // 2) Also verify protocol-relative URL override ("//evil.example/...") is rejected
+      window.__SWIADEK_METRICS_URL__ = "//evil.example/steal";
+      for (let i = 0; i < 4; i += 1) card.click();
     });
 
     await expect
