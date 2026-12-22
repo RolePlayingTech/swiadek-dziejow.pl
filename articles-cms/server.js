@@ -694,7 +694,8 @@ export function embedYouTube(html) {
     const isShortIntroColon = beforeText.length <= 120 && /[:\-–]$/.test(beforeText) && !/[.!?]/.test(beforeText);
     const isDedicatedVideoCta =
       beforeText.length <= 240 &&
-      /^(?:obejrzyj|zobacz|wideo|film|youtube|watch|https?:\/\/)/i.test(anchorLabel);
+      /[.!?:–-]$/.test(beforeText) &&
+      /^(?:obejrzyj|zobacz|wideo|youtube|watch|https?:\/\/)/i.test(anchorLabel);
 
     if (!isStandaloneLink && !isShortIntroColon && !isDedicatedVideoCta) {
       return match;
@@ -772,28 +773,73 @@ function isValidIsoTimestamp(value) {
   return Number.isFinite(parsed);
 }
 
+function isPrivateIpv4(a, b, c, d) {
+  if ([a, b, c, d].some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+  if (a === 169 && b === 254) return true; // Link-local & cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  return false;
+}
+
 export function isPrivateOrLocalUrl(rawUrl) {
   const str = String(rawUrl || "").trim();
   if (!str || str.startsWith("/")) return false;
   try {
     const parsed = new URL(str);
-    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    const rawHost = parsed.hostname.toLowerCase();
+    if (!rawHost) return true;
+
+    // IPv6 literals are bracketed by the WHATWG URL parser (e.g. "[::1]", "[::ffff:7f00:1]").
+    if (rawHost.startsWith("[") && rawHost.endsWith("]")) {
+      const ip6 = rawHost.slice(1, -1);
+      if (!ip6 || ip6 === "::" || ip6 === "::1") return true;
+      const mappedHex = ip6.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+      if (mappedHex) {
+        const hi = Number.parseInt(mappedHex[1], 16);
+        const lo = Number.parseInt(mappedHex[2], 16);
+        return isPrivateIpv4((hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff);
+      }
+      const mappedDot = ip6.match(/^::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+      if (mappedDot) {
+        return isPrivateIpv4(
+          Number(mappedDot[1]),
+          Number(mappedDot[2]),
+          Number(mappedDot[3]),
+          Number(mappedDot[4]),
+        );
+      }
+      if (/^(?:0+:){7}0*[01]$/.test(ip6)) return true;
+      if (/^f[cd][0-9a-f]{2}:/.test(ip6)) return true; // ULA fc00::/7
+      if (/^fe[89ab][0-9a-f]:/.test(ip6)) return true; // Link-local fe80::/10
+      if (/^ff[0-9a-f]{2}:/.test(ip6)) return true; // Multicast ff00::/8
+      if (/^64:ff9b:/.test(ip6)) return true; // NAT64 well-known prefix
+      return false;
+    }
+
+    const host = rawHost.replace(/\.+$/, "");
     if (
+      !host ||
+      !host.includes(".") ||
       host === "localhost" ||
       host.endsWith(".localhost") ||
-      host === "0.0.0.0" ||
-      host === "::1" ||
-      host.startsWith("127.") ||
-      host.startsWith("10.") ||
-      host.startsWith("169.254.") ||
-      host.startsWith("192.168.") ||
-      /^172\.(?:1[6-9]|2\d|3[01])\./.test(host) ||
-      host.startsWith("fe80:") ||
-      host.startsWith("fc") ||
-      host.startsWith("fd")
+      host.endsWith(".local") ||
+      host.endsWith(".internal")
     ) {
       return true;
     }
+
+    const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4Match) {
+      return isPrivateIpv4(
+        Number(ipv4Match[1]),
+        Number(ipv4Match[2]),
+        Number(ipv4Match[3]),
+        Number(ipv4Match[4]),
+      );
+    }
+
     return false;
   } catch {
     return true;

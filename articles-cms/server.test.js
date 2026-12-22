@@ -972,6 +972,78 @@ test("P1 security: SigV4 &amp; presigned URLs, entity/MIME base64, SSRF featured
       featured_image: { url: "https://169.254.169.254/latest/meta-data/", alt: "Meta" },
     },
     {
+      id: "ssrf-ipv6-mapped-loopback",
+      title: "SSRF IPv6-mapped loopback",
+      status: "publish",
+      featured_image: { url: "https://[::ffff:127.0.0.1]/secret.png", alt: "Internal" },
+    },
+    {
+      id: "ssrf-ipv6-mapped-metadata",
+      title: "SSRF IPv6-mapped metadata",
+      status: "publish",
+      featured_image: { url: "https://[::ffff:169.254.169.254]/latest/meta-data/", alt: "Meta" },
+    },
+    {
+      id: "ssrf-ipv6-mapped-rfc1918",
+      title: "SSRF IPv6-mapped 10.0.0.1",
+      status: "publish",
+      featured_image: { url: "https://[::ffff:10.0.0.1]/a.png", alt: "Internal" },
+    },
+    {
+      id: "ssrf-ipv6-unspec",
+      title: "SSRF IPv6 unspecified",
+      status: "publish",
+      featured_image: { url: "https://[::]/a.png", alt: "Internal" },
+    },
+    {
+      id: "ssrf-ipv6-linklocal-fe90",
+      title: "SSRF IPv6 link-local fe90",
+      status: "publish",
+      featured_image: { url: "https://[fe90::1]/a.png", alt: "Internal" },
+    },
+    {
+      id: "ssrf-ipv6-ula",
+      title: "SSRF IPv6 ULA",
+      status: "publish",
+      featured_image: { url: "https://[fd12:3456::1]/a.png", alt: "Internal" },
+    },
+    {
+      id: "ssrf-ipv4-zero-net",
+      title: "SSRF IPv4 0/8",
+      status: "publish",
+      featured_image: { url: "https://0.1.2.3/a.png", alt: "Internal" },
+    },
+    {
+      id: "ssrf-ipv4-cgnat",
+      title: "SSRF IPv4 CGNAT",
+      status: "publish",
+      featured_image: { url: "https://100.64.0.1/a.png", alt: "Internal" },
+    },
+    {
+      id: "ssrf-ipv4-multicast",
+      title: "SSRF IPv4 multicast",
+      status: "publish",
+      featured_image: { url: "https://224.0.0.1/a.png", alt: "Internal" },
+    },
+    {
+      id: "ssrf-trailing-dot-localhost",
+      title: "SSRF localhost trailing dot",
+      status: "publish",
+      featured_image: { url: "https://localhost./a.png", alt: "Internal" },
+    },
+    {
+      id: "ssrf-google-internal",
+      title: "SSRF metadata.google.internal",
+      status: "publish",
+      featured_image: { url: "https://metadata.google.internal/computeMetadata/v1/", alt: "Internal" },
+    },
+    {
+      id: "ssrf-mdns-local",
+      title: "SSRF .local",
+      status: "publish",
+      featured_image: { url: "https://printer.local/a.png", alt: "Internal" },
+    },
+    {
       id: "js-featured",
       title: "JS featured",
       status: "publish",
@@ -986,6 +1058,28 @@ test("P1 security: SigV4 &amp; presigned URLs, entity/MIME base64, SSRF featured
       body: JSON.stringify({ site: { id: "sec" }, article }),
     });
     assert.equal(res.status, 422, `Expected 422 for ${article.id}`);
+  }
+
+  // Public domains starting with "fc" or "fd" must NOT be false-positived as IPv6 ULA!
+  for (const [id, url] of [
+    ["pub-fcdn", "https://fcdn.example.com/img.webp"],
+    ["pub-fc", "https://fc.example.com/img.jpg"],
+    ["pub-fdn", "https://fdn.example.com/a.jpg"],
+  ]) {
+    const okRes = await fetch(`${base}/api/mumro/articles`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer test-only-secret" },
+      body: JSON.stringify({
+        site: { id: "sec" },
+        article: {
+          id,
+          title: `Public CDN ${id}`,
+          status: "publish",
+          featured_image: { url, alt: "Public CDN image" },
+        },
+      }),
+    });
+    assert.equal(okRes.status, 200, `Expected 200 for public domain ${url}`);
   }
 });
 
@@ -1181,6 +1275,7 @@ test("P1 #34 & #14: Mumro featured_image, YouTube HD maxresdefault fallback, nes
           '<figure class="wp-block-embed"><div><iframe src="https://www.youtube.com/embed/Bd5HwWzBNY0?start=95" title="Mikołaj — dokument historyczny"></iframe></div><figcaption>Film dokumentalny — analiza źródeł</figcaption></figure>',
           '<p>W dalszej części badań historycy odwołują się do <a href="https://youtu.be/YEE7k9hQVOI?t=1m30s">nagrania z analizą mapy</a>, co pozwala lepiej zrozumieć kontekst.</p>',
           '<p>Podsumowanie tej epoki zawiera również <a href="https://www.youtube.com/watch?v=7BHBd5FdgeM">archiwalny komentarz redakcji</a>.</p>',
+          '<p>Ten tekst omawia także bardzo szczegółowo bitwę morską, a dodatkowo poleca <a href="https://youtu.be/DEkShMN4F-A">film dokumentalny</a>.</p>',
         ].join("\n"),
         status: "publish",
       },
@@ -1205,6 +1300,7 @@ test("P1 #34 & #14: Mumro featured_image, YouTube HD maxresdefault fallback, nes
   // Editorial paragraphs containing inline YouTube links must NOT be destroyed into <figure class="yt-embed">
   assert.match(html1, /<p>W\u00A0dalszej części badań historycy odwołują się do <a href="https:\/\/youtu\.be\/YEE7k9hQVOI\?t=1m30s">nagrania z\u00A0analizą mapy<\/a>, co pozwala lepiej zrozumieć kontekst\.<\/p>/);
   assert.match(html1, /<p>Podsumowanie tej epoki zawiera również <a href="https:\/\/www\.youtube\.com\/watch\?v=7BHBd5FdgeM">archiwalny komentarz redakcji<\/a>\.<\/p>/);
+  assert.match(html1, /<p>Ten tekst omawia także bardzo szczegółowo bitwę morską, a\u00A0dodatkowo poleca <a href="https:\/\/youtu\.be\/DEkShMN4F-A">film dokumentalny<\/a>\.<\/p>/);
 
   // Article JSON-LD must include featured image and VideoObject must prefer maxresdefault + hqdefault
   const schemas1 = [...html1.matchAll(/<script type="application\/ld\+json">([^<]+)<\/script>/g)].map((m) =>
