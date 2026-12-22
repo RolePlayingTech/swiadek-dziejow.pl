@@ -4,28 +4,20 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { articleMedia, articleTopicFallback } from "./article-media.js";
-import { sanitizeHtml, sanitizeUrl } from "./sanitize-html.js";
+import { decodeHtmlEntities, sanitizeHtml, sanitizeUrl } from "./sanitize-html.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-const HOST = process.env.HOST || "127.0.0.1";
-const PORT = Number(process.env.PORT || 3004);
-const BASE_URL = (process.env.SITE_BASE_URL || "https://swiadek-dziejow.pl").replace(/\/+$/, "");
-const CMS_SECRET = process.env.MUMRO_CMS_SECRET || "";
-
-const EXPLICIT_DATA_FILE = (process.env.ARTICLES_DATA_FILE || "").trim();
-const EXPLICIT_DATA_DIR = (process.env.ARTICLES_DATA_DIR || "").trim();
-const DATA_DIR = EXPLICIT_DATA_FILE
-  ? path.dirname(EXPLICIT_DATA_FILE)
-  : EXPLICIT_DATA_DIR || path.join(__dirname, ".local-data");
-const DATA_FILE = EXPLICIT_DATA_FILE || path.join(DATA_DIR, "articles.json");
-const ROLLUP_FILE = path.join(DATA_DIR, "analytics-rollup.json");
-const ROLLUP_LOCK_FILE = `${ROLLUP_FILE}.lock`;
+const DEFAULT_HOST = process.env.HOST || "127.0.0.1";
+const DEFAULT_PORT = Number(process.env.PORT || 3004);
+const DEFAULT_BASE_URL = (process.env.SITE_BASE_URL || "https://swiadek-dziejow.pl").replace(/\/+$/, "");
 const SEED_FILE = path.join(__dirname, "fixtures", "articles.seed.json");
 
 const MAX_BODY_BYTES = 512 * 1024;
 const MAX_METRICS_BODY_BYTES = 4096;
 const MAX_INLINE_DATA_IMAGE_CHARS = 4096;
+const MAX_PENDING_METRICS = 5000;
+const METRICS_IMMEDIATE_FLUSH_THRESHOLD = 100;
 const ARTICLES_PATH = "/artykuly-historyczne";
 const SITE_NAME = "Świadek Dziejów";
 const SITE_IMAGE = "/assets/hero_bg-social.jpg";
@@ -62,8 +54,168 @@ const ALLOWED_METRICS_KEYS = new Set([
   "utm_medium",
   "utm_campaign",
 ]);
+const FORBIDDEN_OBJECT_KEYS = new Set([
+  "__proto__",
+  "prototype",
+  "constructor",
+  ...Object.getOwnPropertyNames(Object.prototype),
+  ...Object.getOwnPropertyNames(Object.prototype).map((k) => k.toLowerCase()),
+]);
 const BOT_UA_REGEX =
   /bot|crawler|spider|slurp|lighthouse|gtmetrix|facebookexternalhit|meta-externalagent|gptbot|claudebot|ahrefsbot|semrushbot/i;
+
+/* ----------------------------------------------------------------------------
+ * Progressive-enhancement scripts (allowed strictly via SHA-256 CSP hashes)
+ * ------------------------------------------------------------------------- */
+
+const HEAD_NAV_SCRIPT = 'document.documentElement.classList.add("js-nav");';
+const HEAD_NAV_SCRIPT_HASH = crypto.createHash("sha256").update(HEAD_NAV_SCRIPT).digest("base64");
+
+const PAGE_SCRIPT = `
+(function () {
+  document.documentElement.classList.add("js-nav");
+
+  function foldPolish(value) {
+    return String(value || "")
+      .replace(/[łŁ]/g, "l")
+      .normalize("NFD")
+      .replace(/[\\u0300-\\u036f]/g, "")
+      .toLowerCase()
+      .replace(/\\s+/g, " ")
+      .trim();
+  }
+
+  var navToggle = document.querySelector(".nav-toggle");
+  var navLinks = document.getElementById("siteLinks");
+  if (navToggle && navLinks) {
+    var closeMenu = function (restoreFocus) {
+      navLinks.classList.remove("open");
+      navToggle.setAttribute("aria-expanded", "false");
+      navToggle.setAttribute("aria-label", "Otwórz menu");
+      if (restoreFocus) navToggle.focus();
+    };
+    navToggle.addEventListener("click", function () {
+      var open = navLinks.classList.toggle("open");
+      navToggle.setAttribute("aria-expanded", open ? "true" : "false");
+      navToggle.setAttribute("aria-label", open ? "Zamknij menu" : "Otwórz menu");
+    });
+    navLinks.addEventListener("click", function (event) {
+      if (event.target.closest("a")) closeMenu(false);
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && navLinks.classList.contains("open")) closeMenu(true);
+    });
+    document.addEventListener("click", function (event) {
+      if (!event.target.closest(".site-header")) closeMenu(false);
+    });
+  }
+
+  var bar = document.querySelector(".reading-progress span");
+  var article = document.querySelector(".article-body");
+  if (bar && article) {
+    var update = function () {
+      var rect = article.getBoundingClientRect();
+      var total = rect.height - window.innerHeight;
+      var scrolled = Math.min(Math.max(-rect.top, 0), Math.max(total, 1));
+      bar.style.width = (total > 0 ? (scrolled / total) * 100 : 0) + "%";
+    };
+    window.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update, { passive: true });
+    update();
+  }
+
+  var ytThumbs = Array.prototype.slice.call(document.querySelectorAll(".yt-thumb[data-yt-fallback]"));
+  ytThumbs.forEach(function (img) {
+    var swapFallback = function () {
+      var fallback = img.getAttribute("data-yt-fallback");
+      if (fallback && img.getAttribute("src") !== fallback) {
+        img.removeAttribute("data-yt-fallback");
+        img.setAttribute("src", fallback);
+      }
+    };
+    img.addEventListener("error", swapFallback, { once: true });
+    img.addEventListener("load", function () {
+      if (img.naturalWidth && img.naturalWidth <= 120) swapFallback();
+    }, { once: true });
+    if (img.complete && (!img.naturalWidth || img.naturalWidth <= 120)) swapFallback();
+  });
+
+  var ytButtons = Array.prototype.slice.call(document.querySelectorAll(".yt-frame"));
+  ytButtons.forEach(function (button) {
+    button.addEventListener("click", function () {
+      var id = button.getAttribute("data-yt");
+      if (!id) return;
+      var start = button.getAttribute("data-yt-start");
+      var startParam = start && /^\\d{1,6}$/.test(start) ? "&start=" + start : "";
+      var iframe = document.createElement("iframe");
+      iframe.className = "yt-iframe";
+      iframe.src = "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(id) + "?autoplay=1&rel=0" + startParam;
+      iframe.title = button.getAttribute("aria-label") || "Film YouTube";
+      iframe.setAttribute("allow", "autoplay; encrypted-media; picture-in-picture");
+      iframe.setAttribute("allowfullscreen", "");
+      iframe.setAttribute("loading", "lazy");
+      button.replaceWith(iframe);
+      iframe.focus();
+    });
+  });
+
+  var tocLinks = Array.prototype.slice.call(document.querySelectorAll(".toc-item a"));
+  if (tocLinks.length && "IntersectionObserver" in window) {
+    var map = Object.create(null);
+    tocLinks.forEach(function (link) {
+      var id = link.getAttribute("href").slice(1);
+      map[id] = link.parentElement;
+    });
+    var observer = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (entry.isIntersecting) {
+          tocLinks.forEach(function (l) { l.parentElement.classList.remove("is-active"); });
+          var active = Object.prototype.hasOwnProperty.call(map, entry.target.id) ? map[entry.target.id] : null;
+          if (active) active.classList.add("is-active");
+        }
+      });
+    }, { rootMargin: "-18% 0px -68% 0px" });
+    document.querySelectorAll(".content-heading").forEach(function (heading) {
+      observer.observe(heading);
+    });
+  }
+
+  var searchInput = document.getElementById("articleSearch");
+  var statusEl = document.getElementById("filterStatus");
+  var featuredWrap = document.getElementById("featuredWrap");
+  var items = Array.prototype.slice.call(document.querySelectorAll("[data-article-item]"));
+  if (searchInput && items.length) {
+    var activeTagInput = document.querySelector('.articles-filter input[name="tag"]');
+    var hasActiveTag = !!(activeTagInput && activeTagInput.value);
+    var initialStatus = statusEl ? statusEl.textContent : "";
+    searchInput.addEventListener("input", function () {
+      var q = foldPolish(searchInput.value);
+      var visibleCount = 0;
+      items.forEach(function (el) {
+        var hay = el.getAttribute("data-search") || "";
+        var match = !q || hay.indexOf(q) !== -1;
+        el.hidden = !match;
+        if (match) visibleCount += 1;
+      });
+      if (featuredWrap) {
+        var featuredCard = featuredWrap.querySelector("[data-article-item]");
+        if (featuredCard) featuredWrap.hidden = featuredCard.hidden;
+      }
+      if (statusEl) {
+        if (!q) {
+          statusEl.textContent = initialStatus;
+        } else if (hasActiveTag) {
+          statusEl.textContent = "Pasujące artykuły w tym temacie: " + visibleCount;
+        } else {
+          statusEl.textContent = "Pasujące artykuły: " + visibleCount;
+        }
+      }
+    });
+  }
+})();
+`;
+
+const PAGE_SCRIPT_HASH = crypto.createHash("sha256").update(PAGE_SCRIPT).digest("base64");
 
 /* ----------------------------------------------------------------------------
  * Security headers & response helpers
@@ -86,12 +238,50 @@ function withSecurityHeaders(res, contentType = "application/json; charset=utf-8
       "img-src 'self' https://app.mumro.io https: data:",
       "style-src 'self' 'unsafe-inline'",
       "font-src 'self'",
-      `script-src 'self' https://app.mumro.io 'sha256-${PAGE_SCRIPT_HASH}'`,
+      `script-src 'self' https://app.mumro.io 'sha256-${HEAD_NAV_SCRIPT_HASH}' 'sha256-${PAGE_SCRIPT_HASH}'`,
       "frame-src https://www.youtube.com https://www.youtube-nocookie.com",
       "connect-src 'self' https://app.mumro.io",
       "object-src 'none'",
     ].join("; "),
   );
+}
+
+function computeWeakEtag(payloadStr) {
+  const hash = crypto.createHash("sha256").update(payloadStr, "utf8").digest("base64url").slice(0, 16);
+  return `W/"${hash}"`;
+}
+
+function ifNoneMatchMatches(req, etag) {
+  const header = req.headers["if-none-match"];
+  if (!header || typeof header !== "string") return false;
+  const trimmed = header.trim();
+  if (trimmed === "*") return true;
+  const normalizedTarget = etag.replace(/^W\//, "");
+  return trimmed
+    .split(",")
+    .map((part) => part.trim())
+    .some((tag) => tag === etag || tag.replace(/^W\//, "") === normalizedTarget);
+}
+
+function sendCached(req, res, { statusCode = 200, contentType, body, cacheControl = "" }) {
+  const text = typeof body === "string" ? body : JSON.stringify(body);
+  const etag = computeWeakEtag(text);
+  withSecurityHeaders(res, contentType);
+  res.setHeader("ETag", etag);
+  if (cacheControl) {
+    res.setHeader("Cache-Control", cacheControl);
+  }
+  if (statusCode === 200 && ifNoneMatchMatches(req, etag)) {
+    res.statusCode = 304;
+    res.end();
+    return;
+  }
+  res.statusCode = statusCode;
+  if (req.method === "HEAD") {
+    res.end();
+    return;
+  }
+  res.end(text);
 }
 
 function sendJson(res, statusCode, body) {
@@ -100,21 +290,35 @@ function sendJson(res, statusCode, body) {
   res.end(JSON.stringify(body));
 }
 
-function sendHtml(res, statusCode, html) {
+function sendHtml(res, statusCode, html, req = null) {
   withSecurityHeaders(res, "text/html; charset=utf-8");
   res.statusCode = statusCode;
+  if (req && req.method === "HEAD") {
+    res.end();
+    return;
+  }
   res.end(html);
 }
 
-function sendXml(res, statusCode, xml) {
-  withSecurityHeaders(res, "application/xml; charset=utf-8");
-  res.statusCode = statusCode;
-  res.end(xml);
+/* ----------------------------------------------------------------------------
+ * Escaping, typography, Polish folding & text helpers
+ * ------------------------------------------------------------------------- */
+
+export function isUnsafeObjectKey(value) {
+  if (typeof value !== "string" || !value) return false;
+  return FORBIDDEN_OBJECT_KEYS.has(value) || FORBIDDEN_OBJECT_KEYS.has(value.toLowerCase());
 }
 
-/* ----------------------------------------------------------------------------
- * Escaping & text helpers
- * ------------------------------------------------------------------------- */
+export function foldPolish(value) {
+  return String(value ?? "")
+    .replaceAll("ł", "l")
+    .replaceAll("Ł", "l")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -127,6 +331,16 @@ function escapeHtml(value) {
 
 function escapeAttr(value) {
   return escapeHtml(value).replaceAll("`", "&#096;");
+}
+
+function decodeEntitiesDeep(input) {
+  let current = String(input ?? "");
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = decodeHtmlEntities(current);
+    if (next === current) break;
+    current = next;
+  }
+  return current;
 }
 
 // Normalize Polish en-dash (półpauza –) and numeric ranges in plain text fields.
@@ -176,6 +390,13 @@ function normalizeMetadata(meta) {
   } else if (typeof normalized.topic === "string") {
     normalized.topic = normalizeTypography(normalized.topic.trim());
   }
+  if (Array.isArray(normalized.tags)) {
+    normalized.tags = normalized.tags
+      .map((item) => normalizeTypography(String(item || "").trim()))
+      .filter(Boolean);
+  } else if (typeof normalized.tags === "string") {
+    normalized.tags = normalizeTypography(normalized.tags.trim());
+  }
   if (typeof normalized.seo_title === "string") {
     normalized.seo_title = normalizeTypography(normalized.seo_title.trim());
   }
@@ -188,12 +409,53 @@ function normalizeMetadata(meta) {
   if (typeof normalized.og_image_alt === "string") {
     normalized.og_image_alt = normalizeTypography(normalized.og_image_alt.trim());
   }
+  if (typeof normalized.category === "string") {
+    normalized.category = normalizeTypography(normalized.category.trim());
+  }
+  if (Array.isArray(normalized.companion_links)) {
+    normalized.companion_links = normalized.companion_links
+      .filter((item) => item && typeof item === "object" && !Array.isArray(item))
+      .map((item) => {
+        const cleanUrl = sanitizeCompanionUrl(item.url);
+        const cleanLabel = typeof item.label === "string" ? normalizeTypography(item.label.trim()) : "";
+        if (!cleanUrl || !cleanLabel) return null;
+        const entry = { label: cleanLabel, url: cleanUrl };
+        if (typeof item.type === "string" && item.type.trim()) {
+          entry.type = normalizeTypography(item.type.trim());
+        }
+        return entry;
+      })
+      .filter(Boolean);
+  }
   return normalized;
+}
+
+function normalizeFeaturedImage(featuredImage) {
+  if (featuredImage == null) return null;
+  const rawObj = typeof featuredImage === "string" ? { url: featuredImage } : featuredImage;
+  if (!rawObj || typeof rawObj !== "object" || Array.isArray(rawObj)) return null;
+  const safeUrl = sanitizeUrl(rawObj.url, { allowHttp: false, allowSafeDataImage: false });
+  if (!safeUrl || hasPresignedUrlParams(rawObj.url) || isPrivateOrLocalUrl(safeUrl)) return null;
+  const out = {
+    url: safeUrl,
+    alt: typeof rawObj.alt === "string" ? normalizeTypography(rawObj.alt.trim()) : "",
+    caption:
+      typeof rawObj.caption === "string" && rawObj.caption.trim()
+        ? normalizeTypography(rawObj.caption.trim())
+        : null,
+  };
+  if (Number.isInteger(rawObj.width) && rawObj.width > 0 && rawObj.width <= 10000) {
+    out.width = rawObj.width;
+  }
+  if (Number.isInteger(rawObj.height) && rawObj.height > 0 && rawObj.height <= 10000) {
+    out.height = rawObj.height;
+  }
+  return out;
 }
 
 function normalizeArticleText(article) {
   if (!article || typeof article !== "object") return article;
-  return {
+  const normalized = {
     ...article,
     title: normalizeTypography(article.title),
     excerpt: article.excerpt != null ? normalizeTypography(article.excerpt) : article.excerpt,
@@ -203,6 +465,10 @@ function normalizeArticleText(article) {
       ? article.previous_slugs.filter((s) => typeof s === "string" && s.length > 0)
       : [],
   };
+  if (article.featured_image !== undefined) {
+    normalized.featured_image = normalizeFeaturedImage(article.featured_image);
+  }
+  return normalized;
 }
 
 function stripTags(value) {
@@ -222,32 +488,61 @@ function trimMetaDescription(text, maxLen = 160) {
 }
 
 // First <img src> in the article body, used as the social/link-preview image
-// (og:image) when the article metadata does not set one explicitly.
+// (og:image) when featured_image / metadata.og_image is not set explicitly.
 function firstImageSrc(html) {
   const match = String(html || "").match(/<img\b[^>]*\bsrc\s*=\s*(["'])([\s\S]*?)\1/i);
   const src = match ? match[2].trim().replace(/&amp;/gi, "&") : "";
   return /^(https?:\/\/|\/(?!\/))/i.test(src) ? src : "";
 }
 
-function resolveCardCover(article) {
-  const media = articleMedia(article);
-  const candidate = media.image || firstImageSrc(sanitizeHtml(media.html)) || SITE_IMAGE;
-  return sanitizeUrl(candidate, { allowHttp: false, allowSafeDataImage: false }) || SITE_IMAGE;
-}
-
-function absoluteUrl(url) {
+function absoluteUrl(url, baseUrl = DEFAULT_BASE_URL) {
   const safe = sanitizeUrl(url, { allowHttp: false, allowSafeDataImage: false });
   if (!safe) return "";
   if (/^https:\/\//i.test(safe)) return safe;
-  if (safe.startsWith("/")) return `${BASE_URL}${safe}`;
-  return `${BASE_URL}/${safe}`;
+  if (safe.startsWith("/")) return `${baseUrl}${safe}`;
+  return `${baseUrl}/${safe}`;
+}
+
+function parseYouTubeStartSeconds(rawValue) {
+  if (rawValue == null) return "";
+  const str = String(rawValue).trim();
+  if (!str) return "";
+  if (/^\d{1,6}$/.test(str)) {
+    const n = Number.parseInt(str, 10);
+    return n > 0 && n <= 86400 ? String(n) : "";
+  }
+  const hms = str.match(/^(?:(\d{1,2})h)?(?:(\d{1,3})m)?(?:(\d{1,4})s)?$/i);
+  if (hms && (hms[1] || hms[2] || hms[3])) {
+    const total =
+      Number.parseInt(hms[1] || "0", 10) * 3600 +
+      Number.parseInt(hms[2] || "0", 10) * 60 +
+      Number.parseInt(hms[3] || "0", 10);
+    return total > 0 && total <= 86400 ? String(total) : "";
+  }
+  return "";
+}
+
+function extractYouTubeInfo(rawUrl) {
+  const decoded = decodeEntitiesDeep(String(rawUrl || "")).trim();
+  const match = decoded.match(
+    /(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:[^"'\s]*&)?v=|embed\/|v\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})(?:[?&/#"'\s]|$)/i,
+  );
+  if (!match) return null;
+  let start = "";
+  try {
+    const parsed = new URL(decoded);
+    start =
+      parseYouTubeStartSeconds(parsed.searchParams.get("start")) ||
+      parseYouTubeStartSeconds(parsed.searchParams.get("t"));
+  } catch {
+    const startMatch = decoded.match(/[?&](?:start|t)=([0-9hms]+)/i);
+    if (startMatch) start = parseYouTubeStartSeconds(startMatch[1]);
+  }
+  return { id: match[1], start };
 }
 
 function extractYouTubeId(url) {
-  const match = String(url || "").match(
-    /(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:[^"'\s]*&)?v=|embed\/|v\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})(?:[?&/#"'\s]|$)/i,
-  );
-  return match ? match[1] : null;
+  return extractYouTubeInfo(url)?.id || null;
 }
 
 function extractAllYouTubeIds(html) {
@@ -262,8 +557,47 @@ function extractAllYouTubeIds(html) {
   return [...ids];
 }
 
+function extractPrimaryYouTubeId(article, html) {
+  const metaVideo = article.metadata?.video || {};
+  const ytFromMetaId = /^[A-Za-z0-9_-]{11}$/.test(String(article.metadata?.youtube_id || ""))
+    ? article.metadata.youtube_id
+    : null;
+  const ytFromUrl =
+    extractYouTubeId(metaVideo.contentUrl) ||
+    extractYouTubeId(metaVideo.embedUrl) ||
+    extractYouTubeId(article.metadata?.youtube_url);
+  const detectedIds = extractAllYouTubeIds(html);
+  return metaVideo.id || ytFromMetaId || ytFromUrl || detectedIds[0] || null;
+}
+
+function resolveArticleLeadImage(article, sanitizedHtml, media) {
+  const featured = normalizeFeaturedImage(article.featured_image);
+  if (featured?.url) return featured.url;
+  if (media.image) {
+    const safeMeta = sanitizeUrl(media.image, { allowHttp: false, allowSafeDataImage: false });
+    if (safeMeta) return safeMeta;
+  }
+  const bodyImg = firstImageSrc(sanitizedHtml);
+  if (bodyImg) {
+    const safeBody = sanitizeUrl(bodyImg, { allowHttp: false, allowSafeDataImage: false });
+    if (safeBody) return safeBody;
+  }
+  const ytId = extractPrimaryYouTubeId(article, sanitizedHtml);
+  if (ytId) {
+    return `https://i.ytimg.com/vi/${ytId}/maxresdefault.jpg`;
+  }
+  return "";
+}
+
+function resolveCardCover(article) {
+  const media = articleMedia(article);
+  const sanitized = sanitizeHtml(media.html);
+  const lead = resolveArticleLeadImage(article, sanitized, media);
+  return lead || SITE_IMAGE;
+}
+
 function cleanVideoCaption(rawCaption) {
-  const cleaned = String(rawCaption || "")
+  const cleaned = normalizeTypography(decodeHtmlEntities(String(rawCaption || "")))
     .replace(/\s+/g, " ")
     .trim()
     .replace(/\s*[:\-–]+\s*$/, "")
@@ -274,55 +608,100 @@ function cleanVideoCaption(rawCaption) {
   return cleaned;
 }
 
-function renderYouTube(videoId, caption) {
+function renderYouTube(videoId, caption, startSeconds = "") {
   const safeId = String(videoId).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 11);
-  const thumb = `https://i.ytimg.com/vi/${safeId}/hqdefault.jpg`;
+  const safeStart = parseYouTubeStartSeconds(startSeconds);
+  const thumbMaxRes = `https://i.ytimg.com/vi/${safeId}/maxresdefault.jpg`;
+  const thumbFallback = `https://i.ytimg.com/vi/${safeId}/hqdefault.jpg`;
   const cleanCaption = cleanVideoCaption(caption);
   const label = cleanCaption ? `Odtwórz film: ${escapeAttr(cleanCaption)}` : "Odtwórz film na YouTube";
+  const startAttr = safeStart ? ` data-yt-start="${safeStart}"` : "";
   return `<figure class="yt-embed">
-  <button type="button" class="yt-frame" data-yt="${safeId}" aria-label="${label}">
-    <img class="yt-thumb" src="${thumb}" width="1280" height="720" alt="" loading="lazy" decoding="async">
+  <button type="button" class="yt-frame" data-yt="${safeId}"${startAttr} aria-label="${label}">
+    <img class="yt-thumb" src="${thumbMaxRes}" data-yt-fallback="${thumbFallback}" width="1280" height="720" alt="" loading="lazy" decoding="async">
     <span class="yt-play" aria-hidden="true"><svg viewBox="0 0 68 48" width="72" height="50"><path class="yt-btn" d="M66.5 7.7c-.8-2.9-2.5-5.2-5.4-6C55.8.7 34 .7 34 .7s-21.8 0-27.1 1c-2.9.8-4.6 3.1-5.4 6C.5 13 .5 24 .5 24s0 11 1 16.3c.8 2.9 2.5 5.2 5.4 6 5.3 1 27.1 1 27.1 1s21.8 0 27.1-1c2.9-.8 4.6-3.1 5.4-6 1-5.3 1-16.3 1-16.3s0-11-1-16.3z"/><path d="M27 34.5 45 24 27 13.5z" fill="#fff"/></svg></span>
   </button>${cleanCaption ? `\n  <figcaption>${escapeHtml(cleanCaption)}</figcaption>` : ""}
 </figure>`;
 }
 
-// Turns YouTube wrappers, iframes, and dedicated video paragraphs into a lightweight click-to-play facade.
-function embedYouTube(html) {
+// Turns YouTube figures, wrappers, iframes, and dedicated video paragraphs into a single click-to-play facade.
+export function embedYouTube(html) {
   let output = String(html || "");
+
+  // 0) Convert <figure> wrapping a YouTube iframe (with optional <div> and <figcaption>) into a single .yt-embed (no nested <figure>!).
+  output = output.replace(/<figure\b[^>]*>([\s\S]*?)<\/figure>/gi, (match, inner) => {
+    const iframeMatch = inner.match(/<iframe\b([^>]*)><\/iframe>/i);
+    if (!iframeMatch) return match;
+    const srcMatch = iframeMatch[1].match(/\bsrc\s*=\s*(["'])([\s\S]*?)\1/i);
+    const yt = srcMatch ? extractYouTubeInfo(srcMatch[2]) : null;
+    if (!yt) return match;
+    const figcapMatch = inner.match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i);
+    const titleMatch = iframeMatch[1].match(/\btitle\s*=\s*(["'])([\s\S]*?)\1/i);
+    const withoutEmbed = inner
+      .replace(/<div\b[^>]*>\s*<iframe\b[^>]*><\/iframe>\s*<\/div>/i, "")
+      .replace(/<iframe\b[^>]*><\/iframe>/i, "")
+      .replace(/<figcaption\b[^>]*>[\s\S]*?<\/figcaption>/i, "");
+    // Only collapse the outer <figure> when it doesn't contain unrelated media/paragraphs.
+    if (/<(?:img|p|table|ul|ol|blockquote)\b/i.test(withoutEmbed)) {
+      return match;
+    }
+    const figcapText = figcapMatch ? stripTags(figcapMatch[1]) : "";
+    const titleText = titleMatch ? stripTags(titleMatch[2]) : "";
+    const caption = figcapText || titleText;
+    return renderYouTube(yt.id, caption, yt.start);
+  });
 
   // 1) Convert div-wrapped YouTube iframes (e.g. Mumro video blocks) into .yt-embed facade.
   output = output.replace(
     /<div\b[^>]*>\s*<iframe\b([^>]*)><\/iframe>\s*<\/div>/gi,
     (match, iframeAttrs) => {
       const srcMatch = iframeAttrs.match(/\bsrc\s*=\s*(["'])([\s\S]*?)\1/i);
-      const id = srcMatch ? extractYouTubeId(srcMatch[2]) : null;
-      if (!id) return match;
+      const yt = srcMatch ? extractYouTubeInfo(srcMatch[2]) : null;
+      if (!yt) return match;
       const titleMatch = iframeAttrs.match(/\btitle\s*=\s*(["'])([\s\S]*?)\1/i);
-      return renderYouTube(id, titleMatch ? stripTags(titleMatch[2]) : "");
+      return renderYouTube(yt.id, titleMatch ? stripTags(titleMatch[2]) : "", yt.start);
     },
   );
 
   // 2) Convert standalone YouTube iframes into .yt-embed facade.
   output = output.replace(/<iframe\b([^>]*)><\/iframe>/gi, (match, iframeAttrs) => {
     const srcMatch = iframeAttrs.match(/\bsrc\s*=\s*(["'])([\s\S]*?)\1/i);
-    const id = srcMatch ? extractYouTubeId(srcMatch[2]) : null;
-    if (!id) return match;
+    const yt = srcMatch ? extractYouTubeInfo(srcMatch[2]) : null;
+    if (!yt) return match;
     const titleMatch = iframeAttrs.match(/\btitle\s*=\s*(["'])([\s\S]*?)\1/i);
-    return renderYouTube(id, titleMatch ? stripTags(titleMatch[2]) : "");
+    return renderYouTube(yt.id, titleMatch ? stripTags(titleMatch[2]) : "", yt.start);
   });
 
-  // 3) Convert <p> whose ONLY link is a YouTube video link into .yt-embed (never breaking <p> with multiple links!).
+  // 3) Convert ONLY dedicated video paragraphs into .yt-embed, NEVER destroying normal editorial prose paragraphs.
   output = output.replace(/<p\b[^>]*>([\s\S]*?)<\/p>/gi, (match, inner) => {
     const anchors = [...inner.matchAll(/<a\b[^>]*\bhref\s*=\s*(["'])([\s\S]*?)\1[^>]*>([\s\S]*?)<\/a>/gi)];
     if (anchors.length !== 1) return match;
     const [anchor] = anchors;
-    const id = extractYouTubeId(anchor[2]);
-    if (!id) return match;
-    const surrounding = stripTags(inner.replace(anchor[0], "")).trim();
+    const yt = extractYouTubeInfo(anchor[2]);
+    if (!yt) return match;
+
+    const anchorIdx = anchor.index;
+    const beforeRaw = inner.slice(0, anchorIdx);
+    const afterRaw = inner.slice(anchorIdx + anchor[0].length);
+    const beforeText = stripTags(beforeRaw).trim();
+    const afterText = stripTags(afterRaw).replace(/^[.!\s]+$/, "").trim();
     const anchorLabel = stripTags(anchor[3]).trim();
-    const caption = surrounding || anchorLabel;
-    return renderYouTube(id, caption);
+
+    // If there is prose text after the link, this is an inline mention inside a real paragraph -> preserve <p>.
+    if (afterText.length > 0) return match;
+
+    const isStandaloneLink = beforeText.length === 0;
+    const isShortIntroColon = beforeText.length <= 120 && /[:\-–]$/.test(beforeText) && !/[.!?]/.test(beforeText);
+    const isDedicatedVideoCta =
+      beforeText.length <= 240 &&
+      /^(?:obejrzyj|zobacz|wideo|film|youtube|watch|https?:\/\/)/i.test(anchorLabel);
+
+    if (!isStandaloneLink && !isShortIntroColon && !isDedicatedVideoCta) {
+      return match;
+    }
+
+    const caption = beforeText || anchorLabel;
+    return renderYouTube(yt.id, caption, yt.start);
   });
 
   return output;
@@ -360,8 +739,8 @@ function normalizeSlug(input) {
   return slug || "artykul";
 }
 
-function articleUrl(article) {
-  return `${BASE_URL}${ARTICLES_PATH}/${encodeURIComponent(article.slug)}`;
+function articleUrl(article, baseUrl = DEFAULT_BASE_URL) {
+  return `${baseUrl}${ARTICLES_PATH}/${encodeURIComponent(article.slug)}`;
 }
 
 function cleanIdentifier(value) {
@@ -372,430 +751,18 @@ function cleanIdentifier(value) {
     .slice(0, 128);
 }
 
+// Constant-time comparison via SHA-256 digest so secret length is never leaked by timing.
 function compareToken(left, right) {
-  const leftBuffer = Buffer.from(left || "", "utf8");
-  const rightBuffer = Buffer.from(right || "", "utf8");
-  if (!leftBuffer.length || leftBuffer.length !== rightBuffer.length) {
+  if (typeof left !== "string" || typeof right !== "string" || !left || !right) {
     return false;
   }
-  return crypto.timingSafeEqual(leftBuffer, rightBuffer);
-}
-
-function isAuthorized(req) {
-  const header = req.headers.authorization || "";
-  const token = header.startsWith("Bearer ") ? header.slice("Bearer ".length) : "";
-  return compareToken(token, CMS_SECRET);
+  const leftDigest = crypto.createHash("sha256").update(left, "utf8").digest();
+  const rightDigest = crypto.createHash("sha256").update(right, "utf8").digest();
+  return crypto.timingSafeEqual(leftDigest, rightDigest);
 }
 
 /* ----------------------------------------------------------------------------
- * Durable storage, mutex, atomic fsync write & mtime-aware read cache
- * ------------------------------------------------------------------------- */
-
-let writeQueue = Promise.resolve();
-let metricsWriteQueue = Promise.resolve();
-let articlesCache = null;
-let renderCache = { versionKey: "", entries: new Map() };
-let rollupCache = null;
-
-function withWriteLock(fn) {
-  const next = writeQueue.then(fn, fn);
-  writeQueue = next.then(
-    () => undefined,
-    () => undefined,
-  );
-  return next;
-}
-
-function withMetricsWriteLock(fn) {
-  const next = metricsWriteQueue.then(fn, fn);
-  metricsWriteQueue = next.then(
-    () => undefined,
-    () => undefined,
-  );
-  return next;
-}
-
-function getCachedRender(routeKey, computeFn) {
-  const vKey = articlesCache ? `${articlesCache.file}:${articlesCache.mtimeMs}:${articlesCache.size}` : "";
-  if (!vKey) return computeFn();
-  if (renderCache.versionKey !== vKey) {
-    renderCache = { versionKey: vKey, entries: new Map() };
-  }
-  if (renderCache.entries.has(routeKey)) {
-    return renderCache.entries.get(routeKey);
-  }
-  const rendered = computeFn();
-  if (renderCache.entries.size < 512) {
-    renderCache.entries.set(routeKey, rendered);
-  }
-  return rendered;
-}
-
-async function acquireFileLock(lockPath, timeoutMs = 10000) {
-  const deadline = Date.now() + timeoutMs;
-  while (true) {
-    try {
-      const handle = await fs.open(lockPath, "wx", 0o660);
-      await handle.writeFile(`${process.pid}:${Date.now()}\n`, "utf8");
-      await handle.close();
-      return async () => {
-        await fs.unlink(lockPath).catch(() => {});
-      };
-    } catch (err) {
-      if (err?.code !== "EEXIST") throw err;
-      try {
-        const stat = await fs.stat(lockPath);
-        if (Date.now() - stat.mtimeMs > 30000) {
-          await fs.unlink(lockPath).catch(() => {});
-          continue;
-        }
-      } catch {
-        continue;
-      }
-      if (Date.now() >= deadline) {
-        throw new Error("Timed out waiting for articles lock.");
-      }
-      await new Promise((resolve) => setTimeout(resolve, 15));
-    }
-  }
-}
-
-async function atomicWriteText(targetPath, content, mode = 0o660) {
-  await fs.mkdir(path.dirname(targetPath), { recursive: true, mode: 0o770 });
-  const tempFile = `${targetPath}.${process.pid}.${Date.now()}.${crypto.randomUUID()}.tmp`;
-  let handle = null;
-  try {
-    handle = await fs.open(tempFile, "wx", mode);
-    await handle.writeFile(content, "utf8");
-    await handle.sync();
-    await handle.close();
-    handle = null;
-    await fs.rename(tempFile, targetPath);
-    try {
-      const dirHandle = await fs.open(path.dirname(targetPath), "r");
-      try {
-        await dirHandle.sync();
-      } finally {
-        await dirHandle.close();
-      }
-    } catch {
-      // Directory fsync is best-effort across filesystems.
-    }
-  } catch (err) {
-    if (handle) {
-      await handle.close().catch(() => {});
-    }
-    await fs.unlink(tempFile).catch(() => {});
-    throw err;
-  }
-}
-
-async function ensureDataFile() {
-  await fs.mkdir(DATA_DIR, { recursive: true, mode: 0o770 });
-  try {
-    await fs.access(DATA_FILE);
-  } catch (err) {
-    if (err?.code !== "ENOENT") throw err;
-    const useSeed =
-      !EXPLICIT_DATA_DIR &&
-      !EXPLICIT_DATA_FILE &&
-      process.env.ARTICLES_SEED_ON_EMPTY !== "0";
-    if (useSeed) {
-      try {
-        const seedRaw = await fs.readFile(SEED_FILE, "utf8");
-        JSON.parse(seedRaw);
-        await atomicWriteText(DATA_FILE, seedRaw, 0o660);
-        return;
-      } catch {
-        // Fall back to empty array if seed file is absent.
-      }
-    }
-    await atomicWriteText(DATA_FILE, "[]\n", 0o660);
-  }
-}
-
-async function loadArticles({ bypassCache = false } = {}) {
-  await ensureDataFile();
-  const stat = await fs.stat(DATA_FILE);
-
-  if (
-    !bypassCache &&
-    articlesCache &&
-    articlesCache.file === DATA_FILE &&
-    articlesCache.mtimeMs === stat.mtimeMs &&
-    articlesCache.size === stat.size
-  ) {
-    return articlesCache.items;
-  }
-
-  const raw = await fs.readFile(DATA_FILE, "utf8");
-  const parsed = JSON.parse(raw);
-  if (!Array.isArray(parsed)) {
-    throw new Error("Invalid articles store: root value must be an array.");
-  }
-
-  const items = parsed.map(normalizeArticleText);
-  articlesCache = {
-    file: DATA_FILE,
-    mtimeMs: stat.mtimeMs,
-    size: stat.size,
-    items,
-  };
-  return items;
-}
-
-async function saveArticles(articles) {
-  await ensureDataFile();
-  const serialized = `${JSON.stringify(articles, null, 2)}\n`;
-  await atomicWriteText(DATA_FILE, serialized, 0o660);
-  const stat = await fs.stat(DATA_FILE);
-  articlesCache = {
-    file: DATA_FILE,
-    mtimeMs: stat.mtimeMs,
-    size: stat.size,
-    items: articles.map(normalizeArticleText),
-  };
-  renderCache = { versionKey: "", entries: new Map() };
-}
-
-function createEmptyHostBucket() {
-  return {
-    pageviews: 0,
-    conversions: 0,
-    goals: {},
-    by_day: {},
-    by_article: {},
-    by_video: {},
-    by_path: {},
-    by_utm_source: {},
-  };
-}
-
-function createEmptyRollup() {
-  return {
-    schema_version: 1,
-    updated_at: null,
-    hosts: {
-      "swiadek-dziejow.pl": createEmptyHostBucket(),
-      "atlas.swiadek-dziejow.pl": createEmptyHostBucket(),
-    },
-  };
-}
-
-async function loadMetricsRollup({ bypassCache = false } = {}) {
-  await fs.mkdir(DATA_DIR, { recursive: true, mode: 0o770 });
-  let stat = null;
-  try {
-    stat = await fs.stat(ROLLUP_FILE);
-  } catch (err) {
-    if (err?.code !== "ENOENT") throw err;
-    return createEmptyRollup();
-  }
-
-  if (
-    !bypassCache &&
-    rollupCache &&
-    rollupCache.file === ROLLUP_FILE &&
-    rollupCache.mtimeMs === stat.mtimeMs &&
-    rollupCache.size === stat.size
-  ) {
-    return rollupCache.data;
-  }
-
-  const raw = await fs.readFile(ROLLUP_FILE, "utf8");
-  const parsed = JSON.parse(raw);
-  const data =
-    parsed && typeof parsed === "object" && !Array.isArray(parsed) && parsed.hosts
-      ? parsed
-      : createEmptyRollup();
-  for (const host of ALLOWED_ANALYTICS_HOSTS) {
-    if (!data.hosts[host] || typeof data.hosts[host] !== "object") {
-      data.hosts[host] = createEmptyHostBucket();
-    }
-  }
-  rollupCache = { file: ROLLUP_FILE, mtimeMs: stat.mtimeMs, size: stat.size, data };
-  return data;
-}
-
-function validateMetricsPayload(payload) {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-    return "Metrics payload must be a JSON object.";
-  }
-  for (const [key, val] of Object.entries(payload)) {
-    if (!ALLOWED_METRICS_KEYS.has(key)) {
-      return `Unexpected field in zero-PII metrics payload: ${key}`;
-    }
-    if (val != null && typeof val !== "string") {
-      return `Field ${key} must be a string.`;
-    }
-    if (typeof val === "string" && (val.includes("@") || /[\u0000-\u001f]/.test(val))) {
-      return `Field ${key} contains disallowed characters.`;
-    }
-  }
-
-  if (!ALLOWED_ANALYTICS_HOSTS.has(payload.host)) {
-    return "Invalid host (expected swiadek-dziejow.pl or atlas.swiadek-dziejow.pl).";
-  }
-  if (payload.event_type !== "pageview" && payload.event_type !== "conversion") {
-    return "Invalid event_type (expected pageview or conversion).";
-  }
-  if (payload.event_type === "conversion") {
-    if (!payload.goal || !ALLOWED_ANALYTICS_GOALS.has(payload.goal)) {
-      return "Invalid or missing conversion goal.";
-    }
-  } else if (payload.goal) {
-    return "goal must not be set on pageview events.";
-  }
-
-  if (
-    typeof payload.path !== "string" ||
-    !/^\/[A-Za-z0-9_./-]{0,239}$/.test(payload.path) ||
-    payload.path.includes("..")
-  ) {
-    return "Invalid path.";
-  }
-  if (payload.slug != null && payload.slug !== "" && !/^[a-z0-9-]{1,220}$/.test(payload.slug)) {
-    return "Invalid slug.";
-  }
-  if (payload.video_id != null && payload.video_id !== "" && !/^[A-Za-z0-9_-]{2,32}$/.test(payload.video_id)) {
-    return "Invalid video_id.";
-  }
-  if (payload.placement != null && payload.placement !== "" && !/^[A-Za-z0-9_.:/-]{1,80}$/.test(payload.placement)) {
-    return "Invalid placement.";
-  }
-  for (const utmField of ["utm_source", "utm_medium", "utm_campaign"]) {
-    const val = payload[utmField];
-    if (val != null && val !== "" && !/^[A-Za-z0-9_.:/-]{1,160}$/.test(val)) {
-      return `Invalid ${utmField}.`;
-    }
-  }
-  return null;
-}
-
-function incBoundedCounter(mapObj, key, maxKeys) {
-  if (!key) return;
-  if (Object.hasOwn(mapObj, key) || Object.keys(mapObj).length < maxKeys) {
-    mapObj[key] = (mapObj[key] || 0) + 1;
-  }
-}
-
-async function recordMetricsEvent(event) {
-  return withMetricsWriteLock(async () => {
-    await fs.mkdir(DATA_DIR, { recursive: true, mode: 0o770 });
-    const release = await acquireFileLock(ROLLUP_LOCK_FILE);
-    try {
-      const rollup = await loadMetricsRollup({ bypassCache: true });
-      const nowIso = new Date().toISOString();
-      const dayKey = nowIso.slice(0, 10);
-      const bucket = rollup.hosts[event.host] || (rollup.hosts[event.host] = createEmptyHostBucket());
-
-      if (!Object.hasOwn(bucket.by_day, dayKey)) {
-        const days = Object.keys(bucket.by_day).sort();
-        while (days.length >= 366) {
-          delete bucket.by_day[days.shift()];
-        }
-        bucket.by_day[dayKey] = { pageviews: 0, conversions: 0, goals: {} };
-      }
-      const dayEntry = bucket.by_day[dayKey];
-
-      if (event.event_type === "pageview") {
-        bucket.pageviews += 1;
-        dayEntry.pageviews += 1;
-        incBoundedCounter(bucket.by_path, event.path, 500);
-        if (event.utm_source) {
-          incBoundedCounter(bucket.by_utm_source, event.utm_source, 100);
-        }
-      } else {
-        bucket.conversions += 1;
-        dayEntry.conversions += 1;
-        bucket.goals[event.goal] = (bucket.goals[event.goal] || 0) + 1;
-        dayEntry.goals[event.goal] = (dayEntry.goals[event.goal] || 0) + 1;
-      }
-
-      if (event.slug && (Object.hasOwn(bucket.by_article, event.slug) || Object.keys(bucket.by_article).length < 300)) {
-        const art =
-          bucket.by_article[event.slug] ||
-          (bucket.by_article[event.slug] = {
-            pageviews: 0,
-            conversions: 0,
-            goals: {},
-            videos: {},
-          });
-        if (event.event_type === "pageview") {
-          art.pageviews += 1;
-        } else {
-          art.conversions += 1;
-          art.goals[event.goal] = (art.goals[event.goal] || 0) + 1;
-          if (event.video_id && (Object.hasOwn(art.videos, event.video_id) || Object.keys(art.videos).length < 30)) {
-            const av = art.videos[event.video_id] || (art.videos[event.video_id] = {});
-            av[event.goal] = (av[event.goal] || 0) + 1;
-          }
-        }
-      }
-
-      if (
-        event.event_type === "conversion" &&
-        event.video_id &&
-        (Object.hasOwn(bucket.by_video, event.video_id) || Object.keys(bucket.by_video).length < 200)
-      ) {
-        const vid = bucket.by_video[event.video_id] || (bucket.by_video[event.video_id] = {});
-        vid[event.goal] = (vid[event.goal] || 0) + 1;
-      }
-
-      rollup.updated_at = nowIso;
-      const serialized = `${JSON.stringify(rollup, null, 2)}\n`;
-      await atomicWriteText(ROLLUP_FILE, serialized, 0o660);
-      const stat = await fs.stat(ROLLUP_FILE);
-      rollupCache = { file: ROLLUP_FILE, mtimeMs: stat.mtimeMs, size: stat.size, data: rollup };
-    } finally {
-      await release();
-    }
-  });
-}
-
-function parseBody(req, maxBytes = MAX_BODY_BYTES) {
-  return new Promise((resolve, reject) => {
-    let size = 0;
-    let settled = false;
-    const chunks = [];
-
-    req.on("data", (chunk) => {
-      size += chunk.length;
-      if (settled) {
-        if (size > MAX_BODY_BYTES * 2) req.destroy();
-        return;
-      }
-      if (size > maxBytes) {
-        settled = true;
-        chunks.length = 0;
-        req.resume();
-        reject(Object.assign(new Error("Request body too large"), { statusCode: 413 }));
-        return;
-      }
-      chunks.push(chunk);
-    });
-
-    req.on("error", (err) => {
-      if (!settled) {
-        settled = true;
-        reject(err);
-      }
-    });
-    req.on("end", () => {
-      if (settled) return;
-      settled = true;
-      try {
-        const raw = Buffer.concat(chunks).toString("utf8");
-        resolve(raw ? JSON.parse(raw) : {});
-      } catch {
-        reject(Object.assign(new Error("Invalid JSON body"), { statusCode: 400 }));
-      }
-    });
-  });
-}
-
-/* ----------------------------------------------------------------------------
- * Strict payload, metadata & durable-media validation
+ * Strict payload, metadata, metrics & durable-media validation
  * ------------------------------------------------------------------------- */
 
 function isValidIsoTimestamp(value) {
@@ -805,18 +772,111 @@ function isValidIsoTimestamp(value) {
   return Number.isFinite(parsed);
 }
 
-function hasPresignedUrlParams(text) {
-  return /[?&](?:X-Amz-Expires|X-Amz-Signature|X-Amz-Credential|AWSAccessKeyId|X-Goog-Expires|X-Goog-Signature)=/i.test(
-    String(text || ""),
-  );
+export function isPrivateOrLocalUrl(rawUrl) {
+  const str = String(rawUrl || "").trim();
+  if (!str || str.startsWith("/")) return false;
+  try {
+    const parsed = new URL(str);
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (
+      host === "localhost" ||
+      host.endsWith(".localhost") ||
+      host === "0.0.0.0" ||
+      host === "::1" ||
+      host.startsWith("127.") ||
+      host.startsWith("10.") ||
+      host.startsWith("169.254.") ||
+      host.startsWith("192.168.") ||
+      /^172\.(?:1[6-9]|2\d|3[01])\./.test(host) ||
+      host.startsWith("fe80:") ||
+      host.startsWith("fc") ||
+      host.startsWith("fd")
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
 }
 
-function hasOversizedInlineDataImage(text) {
-  const str = String(text || "");
-  for (const m of str.matchAll(/data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+/gi)) {
-    if (m[0].length > MAX_INLINE_DATA_IMAGE_CHARS) return true;
+export function hasPresignedUrlParams(text) {
+  const raw = String(text || "");
+  const decoded = decodeEntitiesDeep(raw);
+  const re =
+    /(?:[?&]|&amp;)(?:X-Amz-Algorithm|X-Amz-Expires|X-Amz-Signature|X-Amz-Credential|X-Amz-Security-Token|AWSAccessKeyId|X-Goog-Algorithm|X-Goog-Expires|X-Goog-Signature|X-Goog-Credential)=/i;
+  return re.test(raw) || re.test(decoded);
+}
+
+export function hasOversizedInlineDataImage(text) {
+  const raw = String(text || "");
+  const decoded = decodeEntitiesDeep(raw);
+  const re = /data:image\/[a-z0-9.+-]+(?:;[a-z0-9.+-]+=[a-z0-9._+-]+)*;base64,[A-Za-z0-9+/=\s]+/gi;
+  for (const candidate of [raw, decoded]) {
+    for (const m of candidate.matchAll(re)) {
+      if (m[0].length > MAX_INLINE_DATA_IMAGE_CHARS) return true;
+    }
   }
   return false;
+}
+
+export function sanitizeCompanionUrl(rawUrl) {
+  if (typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 500) return null;
+  if (hasPresignedUrlParams(trimmed)) return null;
+  const safe = sanitizeUrl(trimmed, { allowHttp: false, allowSafeDataImage: false });
+  if (!safe) return null;
+  if (safe.startsWith("/")) {
+    if (safe.includes("..") || safe.startsWith("//") || safe.startsWith("/\\")) return null;
+    return safe;
+  }
+  try {
+    const parsed = new URL(safe);
+    if (parsed.protocol !== "https:") return null;
+    const host = parsed.hostname.toLowerCase();
+    if (host === "swiadek-dziejow.pl" || host === "www.swiadek-dziejow.pl" || host === "atlas.swiadek-dziejow.pl") {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function validateFeaturedImage(featuredImage) {
+  if (featuredImage == null) return null;
+  const obj = typeof featuredImage === "string" ? { url: featuredImage } : featuredImage;
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+    return "article.featured_image must be an object with url or a URL string.";
+  }
+  if (typeof obj.url !== "string" || !obj.url.trim() || obj.url.length > 500) {
+    return "Invalid article.featured_image.url.";
+  }
+  if (hasPresignedUrlParams(obj.url)) {
+    return "article.featured_image.url must not use expiring presigned URLs.";
+  }
+  const decodedUrl = decodeEntitiesDeep(obj.url).trim();
+  if (hasOversizedInlineDataImage(obj.url) || decodedUrl.toLowerCase().startsWith("data:")) {
+    return "article.featured_image.url must use a durable https:// or /assets/ URL.";
+  }
+  const safeUrl = sanitizeUrl(obj.url, { allowHttp: false, allowSafeDataImage: false });
+  if (!safeUrl || isPrivateOrLocalUrl(safeUrl)) {
+    return "article.featured_image.url must be a valid public https:// or root-relative / URL.";
+  }
+  if (obj.alt != null && (typeof obj.alt !== "string" || obj.alt.length > 320)) {
+    return "Invalid article.featured_image.alt.";
+  }
+  if (obj.caption != null && (typeof obj.caption !== "string" || obj.caption.length > 500)) {
+    return "Invalid article.featured_image.caption.";
+  }
+  if (obj.width != null && (!Number.isInteger(obj.width) || obj.width <= 0 || obj.width > 10000)) {
+    return "Invalid article.featured_image.width.";
+  }
+  if (obj.height != null && (!Number.isInteger(obj.height) || obj.height <= 0 || obj.height > 10000)) {
+    return "Invalid article.featured_image.height.";
+  }
+  return null;
 }
 
 function validateMetadata(metadata) {
@@ -839,6 +899,17 @@ function validateMetadata(metadata) {
       metadata.topic.every((t) => typeof t === "string" && t.length <= 60);
     if (!validString && !validArray) {
       return "Invalid metadata.topic.";
+    }
+  }
+
+  if (metadata.tags != null) {
+    const validString = typeof metadata.tags === "string" && metadata.tags.length <= 240;
+    const validArray =
+      Array.isArray(metadata.tags) &&
+      metadata.tags.length <= 12 &&
+      metadata.tags.every((t) => typeof t === "string" && t.length <= 60);
+    if (!validString && !validArray) {
+      return "Invalid metadata.tags.";
     }
   }
 
@@ -867,10 +938,12 @@ function validateMetadata(metadata) {
     if (hasPresignedUrlParams(metadata.og_image)) {
       return "metadata.og_image must not use expiring presigned URLs.";
     }
-    if (hasOversizedInlineDataImage(metadata.og_image) || String(metadata.og_image).trim().toLowerCase().startsWith("data:")) {
+    const decodedOg = decodeEntitiesDeep(metadata.og_image).trim();
+    if (hasOversizedInlineDataImage(metadata.og_image) || decodedOg.toLowerCase().startsWith("data:")) {
       return "metadata.og_image must use a durable https:// or /assets/ URL.";
     }
-    if (!sanitizeUrl(metadata.og_image, { allowHttp: false, allowSafeDataImage: false })) {
+    const safeOg = sanitizeUrl(metadata.og_image, { allowHttp: false, allowSafeDataImage: false });
+    if (!safeOg || isPrivateOrLocalUrl(safeOg)) {
       return "metadata.og_image must be a valid https:// or root-relative / URL.";
     }
   }
@@ -878,6 +951,33 @@ function validateMetadata(metadata) {
   if (metadata.og_image_alt != null) {
     if (typeof metadata.og_image_alt !== "string" || metadata.og_image_alt.length > 320) {
       return "Invalid metadata.og_image_alt.";
+    }
+  }
+
+  if (metadata.category != null) {
+    if (typeof metadata.category !== "string" || metadata.category.trim().length > 60) {
+      return "Invalid metadata.category.";
+    }
+  }
+
+  if (metadata.companion_links != null) {
+    if (!Array.isArray(metadata.companion_links) || metadata.companion_links.length > 8) {
+      return "metadata.companion_links must be an array of at most 8 items.";
+    }
+    for (const item of metadata.companion_links) {
+      if (
+        !item ||
+        typeof item !== "object" ||
+        Array.isArray(item) ||
+        typeof item.label !== "string" ||
+        !item.label.trim() ||
+        item.label.trim().length > 140 ||
+        typeof item.url !== "string" ||
+        !sanitizeCompanionUrl(item.url) ||
+        (item.type != null && (typeof item.type !== "string" || item.type.trim().length > 40))
+      ) {
+        return "Each metadata.companion_links item requires valid label and allowed swiadek-dziejow.pl / atlas.swiadek-dziejow.pl / relative url.";
+      }
     }
   }
 
@@ -1046,27 +1146,103 @@ function validatePayload(payload) {
     return "Invalid article.published_at.";
   }
 
+  const featuredError = validateFeaturedImage(article.featured_image);
+  if (featuredError) return featuredError;
+
   return validateMetadata(article.metadata);
 }
 
+export function validateMetricsPayload(payload) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return "Metrics payload must be a JSON object.";
+  }
+  for (const [key, val] of Object.entries(payload)) {
+    if (!ALLOWED_METRICS_KEYS.has(key) || isUnsafeObjectKey(key)) {
+      return `Unexpected field in zero-PII metrics payload: ${key}`;
+    }
+    if (val != null && typeof val !== "string") {
+      return `Field ${key} must be a string.`;
+    }
+    if (typeof val === "string" && (val.includes("@") || /[\u0000-\u001f]/.test(val))) {
+      return `Field ${key} contains disallowed characters.`;
+    }
+    if (typeof val === "string" && val !== "" && isUnsafeObjectKey(val)) {
+      return `Field ${key} contains a reserved property name.`;
+    }
+  }
+
+  if (!ALLOWED_ANALYTICS_HOSTS.has(payload.host)) {
+    return "Invalid host (expected swiadek-dziejow.pl or atlas.swiadek-dziejow.pl).";
+  }
+  if (payload.event_type !== "pageview" && payload.event_type !== "conversion") {
+    return "Invalid event_type (expected pageview or conversion).";
+  }
+  if (payload.event_type === "conversion") {
+    if (!payload.goal || !ALLOWED_ANALYTICS_GOALS.has(payload.goal)) {
+      return "Invalid or missing conversion goal.";
+    }
+  } else if (payload.goal) {
+    return "goal must not be set on pageview events.";
+  }
+
+  if (
+    typeof payload.path !== "string" ||
+    !/^\/[A-Za-z0-9_./-]{0,239}$/.test(payload.path) ||
+    payload.path.includes("..")
+  ) {
+    return "Invalid path.";
+  }
+  if (payload.slug != null && payload.slug !== "" && !/^[a-z0-9-]{1,220}$/.test(payload.slug)) {
+    return "Invalid slug.";
+  }
+  if (payload.video_id != null && payload.video_id !== "" && !/^[A-Za-z0-9_-]{2,32}$/.test(payload.video_id)) {
+    return "Invalid video_id.";
+  }
+  if (payload.placement != null && payload.placement !== "" && !/^[A-Za-z0-9_.:/-]{1,80}$/.test(payload.placement)) {
+    return "Invalid placement.";
+  }
+  for (const utmField of ["utm_source", "utm_medium", "utm_campaign"]) {
+    const val = payload[utmField];
+    if (val != null && val !== "" && !/^[A-Za-z0-9_.:/-]{1,160}$/.test(val)) {
+      return `Invalid ${utmField}.`;
+    }
+  }
+  return null;
+}
+
 /* ----------------------------------------------------------------------------
- * Upsert, permalink freezing (301 previous_slugs) & idempotency
+ * Upsert, permalink freezing (301 previous_slugs) & visibility helpers
  * ------------------------------------------------------------------------- */
 
-function publicArticles(articles) {
-  const now = Date.now();
+export function isArticlePublic(article, now = Date.now()) {
+  if (!article) return false;
+  if (article.status === "published") return true;
+  if (article.status !== "scheduled") return false;
+  const scheduledAt = article.scheduled_at ? Date.parse(article.scheduled_at) : NaN;
+  return Number.isFinite(scheduledAt) && scheduledAt <= now;
+}
+
+export function publicArticles(articles, now = Date.now()) {
   return articles
-    .filter((article) => {
-      if (article.status === "published") return true;
-      if (article.status !== "scheduled") return false;
-      const scheduledAt = article.scheduled_at ? Date.parse(article.scheduled_at) : NaN;
-      return Number.isFinite(scheduledAt) && scheduledAt <= now;
-    })
+    .filter((article) => isArticlePublic(article, now))
     .sort(
       (left, right) =>
         Date.parse(right.published_at || right.scheduled_at || right.updated_at || 0) -
         Date.parse(left.published_at || left.scheduled_at || left.updated_at || 0),
     );
+}
+
+function scheduledVisibilitySignature(articles, now = Date.now()) {
+  const activeScheduled = [];
+  for (const article of articles) {
+    if (article.status !== "scheduled") continue;
+    const scheduledAt = article.scheduled_at ? Date.parse(article.scheduled_at) : NaN;
+    if (Number.isFinite(scheduledAt) && scheduledAt <= now) {
+      activeScheduled.push(article.external_id || article.slug);
+    }
+  }
+  activeScheduled.sort();
+  return activeScheduled.join(",");
 }
 
 function ensureUniqueSlug(articles, desiredSlug, externalId) {
@@ -1106,13 +1282,14 @@ function isMateriallyUnchanged(existing, next) {
     (existing.scheduled_at ?? null) === (next.scheduled_at ?? null) &&
     existing.site_name === next.site_name &&
     existing.site_domain === next.site_domain &&
+    stableJson(existing.featured_image || null) === stableJson(next.featured_image || null) &&
     stableJson(existing.metadata || {}) === stableJson(next.metadata || {}) &&
     stableJson(existing.previous_slugs || []) === stableJson(next.previous_slugs || [])
   );
 }
 
-function toStoredArticle(payload, articles) {
-  const now = new Date().toISOString();
+function toStoredArticle(payload, articles, nowMs = Date.now()) {
+  const now = new Date(nowMs).toISOString();
   const incoming = payload.article;
   const site = payload.site || {};
   const cleanSiteId = cleanIdentifier(site.id);
@@ -1126,11 +1303,7 @@ function toStoredArticle(payload, articles) {
   const bySourceKey = articles.find((article) => article.source_key === sourceKey);
 
   // Prevent accidental overwrite of a different site/article record via colliding external_id.
-  if (
-    byExternalId &&
-    bySourceKey &&
-    byExternalId.external_id !== bySourceKey.external_id
-  ) {
+  if (byExternalId && bySourceKey && byExternalId.external_id !== bySourceKey.external_id) {
     throw Object.assign(new Error("Conflicting external_id and source_key."), { statusCode: 422 });
   }
   if (
@@ -1148,7 +1321,12 @@ function toStoredArticle(payload, articles) {
   const status = incoming.status === "publish" ? "published" : incoming.status === "future" ? "scheduled" : "draft";
 
   const hasExplicitSlug = typeof incoming.slug === "string" && incoming.slug.trim().length > 0;
-  const wasEverPublished = Boolean(existing && (existing.status === "published" || existing.published_at));
+  const wasEverPublished = Boolean(
+    existing &&
+      (existing.status === "published" ||
+        existing.published_at ||
+        isArticlePublic(existing, nowMs)),
+  );
 
   let slug;
   const prevSet = new Set(Array.isArray(existing?.previous_slugs) ? existing.previous_slugs : []);
@@ -1173,6 +1351,11 @@ function toStoredArticle(payload, articles) {
       ? existing?.published_at || incoming.published_at || now
       : existing?.published_at || null;
 
+  const hasFeaturedField = Object.hasOwn(incoming, "featured_image");
+  const featuredImage = hasFeaturedField
+    ? normalizeFeaturedImage(incoming.featured_image)
+    : existing?.featured_image ?? null;
+
   const candidate = {
     external_id: externalId,
     source_key: existing?.source_key?.startsWith("manual:") ? existing.source_key : sourceKey,
@@ -1185,6 +1368,7 @@ function toStoredArticle(payload, articles) {
     previous_slugs: previousSlugs,
     excerpt: incoming.excerpt != null ? normalizeTypography(incoming.excerpt) : null,
     content_html: normalizeHtmlTypography(incoming.content_html ?? ""),
+    featured_image: featuredImage,
     status,
     scheduled_at: incoming.scheduled_at || null,
     metadata: normalizeMetadata(incoming.metadata || {}),
@@ -1199,33 +1383,6 @@ function toStoredArticle(payload, articles) {
   }
 
   return { stored: candidate, unchanged: isMateriallyUnchanged(existing, candidate) };
-}
-
-async function upsertArticle(payload) {
-  return withWriteLock(async () => {
-    const releaseLock = await acquireFileLock(`${DATA_FILE}.lock`);
-    try {
-      const articles = await loadArticles({ bypassCache: true });
-      const { stored, unchanged } = toStoredArticle(payload, articles);
-      const existingIndex = articles.findIndex(
-        (article) => article.external_id === stored.external_id || article.source_key === stored.source_key,
-      );
-
-      if (existingIndex >= 0) {
-        if (unchanged) {
-          return articles[existingIndex];
-        }
-        articles[existingIndex] = stored;
-      } else {
-        articles.push(stored);
-      }
-
-      await saveArticles(articles);
-      return stored;
-    } finally {
-      await releaseLock();
-    }
-  });
 }
 
 /* ----------------------------------------------------------------------------
@@ -1259,17 +1416,24 @@ function readingLabel(article) {
   return typeof raw === "string" && raw.trim() ? raw.trim() : estimateReadingTime(article.content_html);
 }
 
+function splitTagSource(rawSource) {
+  if (!rawSource) return [];
+  return Array.isArray(rawSource) ? rawSource : String(rawSource).split(/[,;]/);
+}
+
 function extractTags(article) {
-  const rawTopic = articleTopicFallback(article);
-  if (!rawTopic) return [];
-  const parts = Array.isArray(rawTopic) ? rawTopic : String(rawTopic).split(/[,;]/);
+  const parts = [
+    ...splitTagSource(article.metadata?.tags),
+    ...splitTagSource(articleTopicFallback(article)),
+  ];
+  if (!parts.length) return [];
   const seen = new Set();
   const out = [];
   for (const part of parts) {
     const trimmed = String(part || "").trim();
     if (!trimmed) continue;
-    const key = trimmed.toLowerCase();
-    if (seen.has(key)) continue;
+    const key = foldPolish(trimmed);
+    if (!key || seen.has(key)) continue;
     seen.add(key);
     out.push(trimmed);
     if (out.length >= 6) break;
@@ -1315,6 +1479,40 @@ function processContent(html) {
   return { html: processed, toc };
 }
 
+function htmlContainsImageUrl(html, targetUrl) {
+  if (!targetUrl) return false;
+  const normalizedTarget = targetUrl.replace(/&amp;/gi, "&").trim();
+  for (const m of String(html || "").matchAll(/<img\b[^>]*\bsrc\s*=\s*(["'])([\s\S]*?)\1/gi)) {
+    const src = m[2].replace(/&amp;/gi, "&").trim();
+    if (src === normalizedTarget) return true;
+  }
+  return false;
+}
+
+function prioritizeFirstBodyImage(html) {
+  let upgraded = false;
+  return String(html || "").replace(/<img\b([^>]*)>/gi, (match, attrs) => {
+    if (upgraded) return match;
+    if (/\bclass\s*=\s*["'][^"']*\byt-thumb\b/i.test(attrs)) return match;
+    upgraded = true;
+    let nextAttrs = attrs
+      .replace(/\s+loading\s*=\s*(?:(["'])lazy\1|lazy\b)/gi, "")
+      .replace(/\s+fetchpriority\s*=\s*(?:(["'])[^"']*\1|[^\s>]+)/gi, "");
+    return `<img${nextAttrs} fetchpriority="high">`;
+  });
+}
+
+function renderFeaturedImageFigure(featuredImage) {
+  const fi = normalizeFeaturedImage(featuredImage);
+  if (!fi?.url) return "";
+  const wAttr = fi.width ? ` width="${fi.width}"` : "";
+  const hAttr = fi.height ? ` height="${fi.height}"` : "";
+  const captionHtml = fi.caption ? `\n  <figcaption>${escapeHtml(fi.caption)}</figcaption>` : "";
+  return `<figure class="article-featured-image">
+  <img src="${escapeAttr(fi.url)}" alt="${escapeAttr(fi.alt)}"${wAttr}${hAttr} fetchpriority="high" decoding="async">${captionHtml}
+</figure>\n`;
+}
+
 function renderToc(toc) {
   if (toc.length < 3) return "";
   const items = toc
@@ -1344,7 +1542,7 @@ function jsonLd(data) {
   return `<script type="application/ld+json">${JSON.stringify(data).replace(/</g, "\\u003c")}</script>`;
 }
 
-function articleJsonLd(article, description, image, published, modified) {
+function articleJsonLd(article, description, image, published, modified, baseUrl) {
   const authorName = article.metadata?.author_name || "Grzegorz Stuczyński";
   const tags = extractTags(article);
   const data = {
@@ -1356,40 +1554,35 @@ function articleJsonLd(article, description, image, published, modified) {
     dateModified: modified || undefined,
     author: {
       "@type": "Person",
-      "@id": `${BASE_URL}/o-projekcie#autor`,
+      "@id": `${baseUrl}/o-projekcie#autor`,
       name: authorName,
       alternateName: "roleplayinglife",
-      url: `${BASE_URL}/o-projekcie#autor`,
+      url: `${baseUrl}/o-projekcie#autor`,
     },
     publisher: {
       "@type": "Organization",
-      "@id": `${BASE_URL}/#organization`,
+      "@id": `${baseUrl}/#organization`,
       name: SITE_NAME,
-      url: `${BASE_URL}/`,
+      url: `${baseUrl}/`,
       logo: {
         "@type": "ImageObject",
-        url: `${BASE_URL}${SITE_IMAGE}`,
+        url: `${baseUrl}${SITE_IMAGE}`,
       },
     },
-    mainEntityOfPage: { "@type": "WebPage", "@id": articleUrl(article) },
+    mainEntityOfPage: { "@type": "WebPage", "@id": articleUrl(article, baseUrl) },
     inLanguage: "pl-PL",
   };
-  if (image) data.image = [absoluteUrl(image)];
+  if (image) {
+    const absImg = absoluteUrl(image, baseUrl);
+    if (absImg) data.image = [absImg];
+  }
   if (tags.length) data.keywords = tags.join(", ");
   return jsonLd(data);
 }
 
-function articleVideoJsonLd(article, mediaHtml, fallbackDescription, published) {
+function articleVideoJsonLd(article, mediaHtml, fallbackDescription, published, baseUrl) {
   const metaVideo = article.metadata?.video || {};
-  const ytFromMetaId = /^[A-Za-z0-9_-]{11}$/.test(String(article.metadata?.youtube_id || ""))
-    ? article.metadata.youtube_id
-    : null;
-  const ytFromUrl =
-    extractYouTubeId(metaVideo.contentUrl) ||
-    extractYouTubeId(metaVideo.embedUrl) ||
-    extractYouTubeId(article.metadata?.youtube_url);
-  const detectedIds = extractAllYouTubeIds(mediaHtml);
-  const videoId = metaVideo.id || ytFromMetaId || ytFromUrl || detectedIds[0] || null;
+  const videoId = extractPrimaryYouTubeId(article, mediaHtml);
 
   if (!videoId && !metaVideo.name && !metaVideo.title) return "";
 
@@ -1399,18 +1592,21 @@ function articleVideoJsonLd(article, mediaHtml, fallbackDescription, published) 
 
   const rawThumbs = metaVideo.thumbnailUrl ?? metaVideo.thumbnail_url;
   const thumbArray = Array.isArray(rawThumbs)
-    ? rawThumbs.map(absoluteUrl).filter(Boolean)
+    ? rawThumbs.map((u) => absoluteUrl(u, baseUrl)).filter(Boolean)
     : rawThumbs
-      ? [absoluteUrl(rawThumbs)].filter(Boolean)
+      ? [absoluteUrl(rawThumbs, baseUrl)].filter(Boolean)
       : videoId
-        ? [`https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`]
+        ? [
+            `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`,
+            `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+          ]
         : [];
 
   const embedUrl =
-    (metaVideo.embedUrl && absoluteUrl(metaVideo.embedUrl)) ||
+    (metaVideo.embedUrl && absoluteUrl(metaVideo.embedUrl, baseUrl)) ||
     (videoId ? `https://www.youtube-nocookie.com/embed/${videoId}` : undefined);
   const contentUrl =
-    (metaVideo.contentUrl && absoluteUrl(metaVideo.contentUrl)) ||
+    (metaVideo.contentUrl && absoluteUrl(metaVideo.contentUrl, baseUrl)) ||
     (videoId ? `https://www.youtube.com/watch?v=${videoId}` : undefined);
 
   const clips = Array.isArray(metaVideo.hasPart)
@@ -1424,7 +1620,7 @@ function articleVideoJsonLd(article, mediaHtml, fallbackDescription, published) 
           };
           if (typeof c.endOffset === "number") clip.endOffset = c.endOffset;
           if (c.url) {
-            const safeClipUrl = absoluteUrl(c.url);
+            const safeClipUrl = absoluteUrl(c.url, baseUrl);
             if (safeClipUrl) clip.url = safeClipUrl;
           }
           return clip;
@@ -1434,7 +1630,7 @@ function articleVideoJsonLd(article, mediaHtml, fallbackDescription, published) 
   const data = {
     "@context": "https://schema.org",
     "@type": "VideoObject",
-    "@id": `${articleUrl(article)}#video`,
+    "@id": `${articleUrl(article, baseUrl)}#video`,
     name: normalizeTypography(metaVideo.name || metaVideo.title || article.title),
     description: normalizeTypography(metaVideo.description || fallbackDescription),
     thumbnailUrl: thumbArray.length ? thumbArray : undefined,
@@ -1453,17 +1649,23 @@ function articleVideoJsonLd(article, mediaHtml, fallbackDescription, published) 
   return jsonLd(data);
 }
 
-function articleFaqJsonLd(article) {
+// Opt-in FAQPage JSON-LD: emitted ONLY when metadata.faq is explicitly supplied (never auto-generated).
+function articleFaqJsonLd(article, baseUrl) {
   const faq = article.metadata?.faq;
   if (!Array.isArray(faq) || !faq.length) return "";
   const valid = faq.filter(
-    (entry) => entry && typeof entry.question === "string" && entry.question.trim() && typeof entry.answer === "string" && entry.answer.trim(),
+    (entry) =>
+      entry &&
+      typeof entry.question === "string" &&
+      entry.question.trim() &&
+      typeof entry.answer === "string" &&
+      entry.answer.trim(),
   );
   if (!valid.length) return "";
   return jsonLd({
     "@context": "https://schema.org",
     "@type": "FAQPage",
-    "@id": `${articleUrl(article)}#faq`,
+    "@id": `${articleUrl(article, baseUrl)}#faq`,
     mainEntity: valid.map((entry) => ({
       "@type": "Question",
       name: normalizeTypography(entry.question.trim()),
@@ -1475,22 +1677,22 @@ function articleFaqJsonLd(article) {
   });
 }
 
-function collectionIndexJsonLd(publicItems) {
+function collectionIndexJsonLd(publicItems, baseUrl) {
   const collection = jsonLd({
     "@context": "https://schema.org",
     "@type": "CollectionPage",
     name: "Artykuły historyczne · Świadek Dziejów",
     description: "Dłuższe artykuły historyczne Świadka Dziejów - eseje o ludziach, decyzjach i epokach.",
-    url: `${BASE_URL}${ARTICLES_PATH}`,
+    url: `${baseUrl}${ARTICLES_PATH}`,
     inLanguage: "pl-PL",
-    isPartOf: { "@type": "WebSite", name: SITE_NAME, url: `${BASE_URL}/` },
+    isPartOf: { "@type": "WebSite", name: SITE_NAME, url: `${baseUrl}/` },
     mainEntity: {
       "@type": "ItemList",
       numberOfItems: publicItems.length,
       itemListElement: publicItems.slice(0, 20).map((item, idx) => ({
         "@type": "ListItem",
         position: idx + 1,
-        url: articleUrl(item),
+        url: articleUrl(item, baseUrl),
         name: item.title,
       })),
     },
@@ -1499,14 +1701,14 @@ function collectionIndexJsonLd(publicItems) {
     "@context": "https://schema.org",
     "@type": "BreadcrumbList",
     itemListElement: [
-      { "@type": "ListItem", position: 1, name: SITE_NAME, item: `${BASE_URL}/` },
-      { "@type": "ListItem", position: 2, name: "Artykuły historyczne", item: `${BASE_URL}${ARTICLES_PATH}` },
+      { "@type": "ListItem", position: 1, name: SITE_NAME, item: `${baseUrl}/` },
+      { "@type": "ListItem", position: 2, name: "Artykuły historyczne", item: `${baseUrl}${ARTICLES_PATH}` },
     ],
   });
   return `${collection}\n  ${breadcrumbs}`;
 }
 
-function articleBreadcrumbs(article) {
+function articleBreadcrumbs(article, baseUrl) {
   const links = [
     { name: SITE_NAME, path: "/" },
     { name: "Artykuły historyczne", path: ARTICLES_PATH },
@@ -1514,28 +1716,81 @@ function articleBreadcrumbs(article) {
   const schema = jsonLd({
     "@context": "https://schema.org",
     "@type": "BreadcrumbList",
-    itemListElement: [...links, { name: article.title }].map(({ name, path }, index) => ({
+    itemListElement: [...links, { name: article.title }].map(({ name, path: linkPath }, index) => ({
       "@type": "ListItem",
       position: index + 1,
       name,
-      item: path ? `${BASE_URL}${path}` : articleUrl(article),
+      item: linkPath ? `${baseUrl}${linkPath}` : articleUrl(article, baseUrl),
     })),
   });
   const html = `<nav class="breadcrumbs" aria-label="Ścieżka nawigacji">
-    ${links.map(({ name, path }) => `<a href="${path}">${escapeHtml(name)}</a>`).join('<span aria-hidden="true">›</span>')}
+    ${links.map(({ name, path: linkPath }) => `<a href="${linkPath}">${escapeHtml(name)}</a>`).join('<span aria-hidden="true">›</span>')}
   </nav>`;
   return { schema, html };
 }
 
-function renderRelated(article, articles) {
-  const others = publicArticles(articles).filter((item) => item.slug !== article.slug);
+const COMPANION_TYPE_LABELS = new Map([
+  ["atlas", "Atlas 3D"],
+  ["historia-polski", "Historia Polski"],
+  ["technologia", "Historia Technologii"],
+  ["historia-technologii", "Historia Technologii"],
+  ["gra", "Symulacja / Gra"],
+  ["symulacja", "Symulacja"],
+  ["warsztat", "Warsztat źródłowy"],
+  ["artykul", "Artykuł"],
+  ["esej", "Esej"],
+]);
+
+function formatCompanionTypeLabel(rawType) {
+  const clean = String(rawType || "").trim();
+  if (!clean) return "Ekosystem Świadka Dziejów";
+  return COMPANION_TYPE_LABELS.get(foldPolish(clean)) || clean;
+}
+
+function renderCompanionLinks(article) {
+  const rawLinks = article.metadata?.companion_links;
+  if (!Array.isArray(rawLinks) || !rawLinks.length) return "";
+  const valid = [];
+  for (const item of rawLinks.slice(0, 8)) {
+    if (!item || typeof item !== "object") continue;
+    const safeUrl = sanitizeCompanionUrl(item.url);
+    const label = typeof item.label === "string" ? normalizeTypography(item.label.trim()) : "";
+    if (!safeUrl || !label) continue;
+    valid.push({
+      url: safeUrl,
+      label,
+      typeLabel: formatCompanionTypeLabel(item.type),
+      isExternal: /^https:\/\/atlas\.swiadek-dziejow\.pl/i.test(safeUrl),
+    });
+  }
+  if (!valid.length) return "";
+
+  const cards = valid
+    .map(
+      (item) => `<a class="related-card companion-card" href="${escapeAttr(item.url)}"${
+        item.isExternal ? ' target="_blank" rel="noopener noreferrer"' : ""
+      } data-sd-goal="eco_cross_nav" data-sd-placement="article_companion">
+  <span class="related-date companion-type">${escapeHtml(item.typeLabel)}</span>
+  <span class="related-title companion-label">${escapeHtml(item.label)}</span>
+</a>`,
+    )
+    .join("\n");
+
+  return `<aside class="related companion-box wrap" aria-label="Odkryj dalej w ekosystemie">
+  <p class="kicker">Odkryj dalej w ekosystemie</p>
+  <div class="related-grid companion-grid">${cards}</div>
+</aside>`;
+}
+
+function renderRelated(article, articles, nowMs) {
+  const others = publicArticles(articles, nowMs).filter((item) => item.slug !== article.slug);
   if (!others.length) return "";
 
-  const ownTopics = extractTags(article).map((t) => t.toLowerCase());
+  const ownTopics = extractTags(article).map((t) => foldPolish(t));
 
   const scored = others
     .map((item) => {
-      const itemTopics = extractTags(item).map((t) => t.toLowerCase());
+      const itemTopics = extractTags(item).map((t) => foldPolish(t));
       const overlap = ownTopics.filter((tag) =>
         itemTopics.some((other) => other === tag || other.includes(tag) || tag.includes(other)),
       ).length;
@@ -1566,12 +1821,22 @@ const SITE_LOGO = `<a class="brand" href="/">
   <span class="brand-name">Świadek Dziejów</span>
 </a>`;
 
-function formatPageTitle(title, seoTitle) {
+export function formatPageTitle(title, seoTitle) {
   if (seoTitle && seoTitle.trim()) {
     const cleanSeo = seoTitle.trim();
-    return /świadek dziejów/i.test(cleanSeo) ? cleanSeo : `${cleanSeo} · Świadek Dziejów`;
+    if (/świadek dziejów/i.test(cleanSeo) || cleanSeo.length > 70) {
+      return cleanSeo;
+    }
+    return `${cleanSeo} · Świadek Dziejów`;
   }
-  return title ? `${title} · Świadek Dziejów` : "Artykuły · Świadek Dziejów";
+  if (title && title.trim()) {
+    const cleanTitle = title.trim();
+    if (/świadek dziejów/i.test(cleanTitle) || cleanTitle.length > 65) {
+      return cleanTitle;
+    }
+    return `${cleanTitle} · Świadek Dziejów`;
+  }
+  return "Artykuły · Świadek Dziejów";
 }
 
 function pageShell({
@@ -1588,10 +1853,12 @@ function pageShell({
   ogImageAlt = "",
   activeSection = "articles",
   includeAnalytics = true,
+  baseUrl = DEFAULT_BASE_URL,
+  nowMs = Date.now(),
 }) {
   const pageTitle = formatPageTitle(title, seoTitle);
   const metaDescription = description || "Artykuły historyczne Świadka Dziejów.";
-  const ogImageUrl = absoluteUrl(ogImage) || `${BASE_URL}${SITE_IMAGE}`;
+  const ogImageUrl = absoluteUrl(ogImage, baseUrl) || `${baseUrl}${SITE_IMAGE}`;
   const ogImageAltTags = ogImageAlt
     ? `\n  <meta property="og:image:alt" content="${escapeAttr(ogImageAlt)}">\n  <meta name="twitter:image:alt" content="${escapeAttr(ogImageAlt)}">`
     : "";
@@ -1603,6 +1870,7 @@ function pageShell({
   const analyticsTags = includeAnalytics
     ? `\n  <script async src="https://app.mumro.io/api/website-analytics/script.js?p=wa_DRu7oiXMoXiW117JsnANN4fb"></script>\n  <script defer src="/assets/sd-analytics.js?v=20261201"></script>`
     : "";
+  const currentYear = new Date(nowMs).getUTCFullYear();
 
   return `<!doctype html>
 <html lang="pl">
@@ -1627,8 +1895,11 @@ function pageShell({
   <meta property="og:image:height" content="630">
   <meta name="twitter:image" content="${escapeAttr(ogImageUrl)}">${ogImageAltTags}
   ${canonicalUrl ? `<link rel="canonical" href="${escapeAttr(canonicalUrl)}">` : ""}
-  <link rel="alternate" type="application/rss+xml" title="Świadek Dziejów – artykuły" href="${BASE_URL}${ARTICLES_PATH}/feed.xml">
+  <link rel="alternate" type="application/rss+xml" title="Świadek Dziejów – artykuły" href="${baseUrl}${ARTICLES_PATH}/feed.xml">
   <link rel="icon" href="/favicon.ico" sizes="any">
+  <script>${HEAD_NAV_SCRIPT}</script>
+  <link rel="preload" href="/assets/fonts/fraunces-normal-pl.woff2" as="font" type="font/woff2" crossorigin="anonymous">
+  <link rel="preload" href="/assets/fonts/inter-normal-pl.woff2" as="font" type="font/woff2" crossorigin="anonymous">
   <link rel="stylesheet" href="/assets/fonts.css?v=75203cbb7a14">
   <link rel="stylesheet" href="/assets/articles.css?v=20261201c">${analyticsTags}
   ${extraHead}
@@ -1681,6 +1952,7 @@ ${body}
           <a href="${ARTICLES_PATH}">Wszystkie artykuły</a>
           <a href="/warsztat-historyczny">Warsztat czytania źródeł</a>
           <a href="/o-projekcie">O projekcie i autorze</a>
+          <a href="/o-projekcie#prywatnosc">Prywatność i statystyki</a>
           <a href="/">Strona główna</a>
         </div>
         <div class="footer-col">
@@ -1692,7 +1964,7 @@ ${body}
         </div>
       </nav>
     </div>
-    <div class="wrap footer-meta">© ${new Date().getFullYear()} Świadek Dziejów · Grzegorz Stuczyński / roleplayinglife</div>
+    <div class="wrap footer-meta">© ${currentYear} Świadek Dziejów · Grzegorz Stuczyński / roleplayinglife</div>
   </footer>
   <script>${PAGE_SCRIPT}</script>
 </body>
@@ -1704,7 +1976,8 @@ function collectTopTags(items, limit = 10) {
   const labels = new Map();
   for (const item of items) {
     for (const tag of extractTags(item)) {
-      const key = tag.toLowerCase();
+      const key = foldPolish(tag);
+      if (!key) continue;
       counts.set(key, (counts.get(key) || 0) + 1);
       if (!labels.has(key)) labels.set(key, tag);
     }
@@ -1715,23 +1988,23 @@ function collectTopTags(items, limit = 10) {
     .map(([key]) => labels.get(key));
 }
 
-function renderIndex(articles, queryParams = new URLSearchParams()) {
-  const allPublic = publicArticles(articles);
+function renderIndex(articles, queryParams = new URLSearchParams(), { baseUrl = DEFAULT_BASE_URL, nowMs = Date.now() } = {}) {
+  const allPublic = publicArticles(articles, nowMs);
   const rawQuery = (queryParams.get("q") || "").trim().slice(0, 100);
   const rawTag = (queryParams.get("tag") || "").trim().slice(0, 60);
   const hasFilter = Boolean(rawQuery || rawTag);
 
-  const qLower = rawQuery.toLowerCase();
-  const tagLower = rawTag.toLowerCase();
+  const qFolded = foldPolish(rawQuery);
+  const tagFolded = foldPolish(rawTag);
 
   const filtered = hasFilter
     ? allPublic.filter((article) => {
         const tags = extractTags(article);
-        const matchesTag = !tagLower || tags.some((t) => t.toLowerCase() === tagLower);
+        const matchesTag = !tagFolded || tags.some((t) => foldPolish(t) === tagFolded);
         if (!matchesTag) return false;
-        if (!qLower) return true;
-        const haystack = `${article.title} ${article.excerpt || ""} ${tags.join(" ")}`.toLowerCase();
-        return haystack.includes(qLower);
+        if (!qFolded) return true;
+        const haystack = foldPolish(`${article.title} ${article.excerpt || ""} ${article.metadata?.category || ""} ${tags.join(" ")}`);
+        return haystack.includes(qFolded);
       })
     : allPublic;
 
@@ -1751,11 +2024,11 @@ function renderIndex(articles, queryParams = new URLSearchParams()) {
     <a class="tag${!rawTag ? " is-active" : ""}" href="${ARTICLES_PATH}${rawQuery ? `?q=${encodeURIComponent(rawQuery)}` : ""}">Wszystkie (${allPublic.length})</a>
     ${topTags
       .map((tag) => {
-        const isActive = tag.toLowerCase() === tagLower;
+        const isActive = foldPolish(tag) === tagFolded;
         const href = isActive
           ? `${ARTICLES_PATH}${rawQuery ? `?q=${encodeURIComponent(rawQuery)}` : ""}`
           : `${ARTICLES_PATH}?tag=${encodeURIComponent(tag)}${rawQuery ? `&q=${encodeURIComponent(rawQuery)}` : ""}`;
-        return `<a class="tag${isActive ? " is-active" : ""}" href="${href}" data-filter-tag="${escapeAttr(tag.toLowerCase())}">${escapeHtml(tag)}</a>`;
+        return `<a class="tag${isActive ? " is-active" : ""}" href="${href}" data-filter-tag="${escapeAttr(foldPolish(tag))}">${escapeHtml(tag)}</a>`;
       })
       .join("\n    ")}
   </div>`
@@ -1773,15 +2046,20 @@ function renderIndex(articles, queryParams = new URLSearchParams()) {
   const featured = showFeatured ? filtered[0] : null;
   const rest = showFeatured ? filtered.slice(1) : filtered;
 
-  const featuredTags = featured ? extractTags(featured).map((t) => t.toLowerCase()).join("|") : "";
+  const featuredTagsRaw = featured ? extractTags(featured) : [];
+  const featuredCategory = featured?.metadata?.category ? String(featured.metadata.category).trim() : "";
+  const featuredTags = featuredTagsRaw.map((t) => foldPolish(t)).join("|");
+  const featuredSearch = featured
+    ? foldPolish(`${featured.title} ${featured.excerpt || ""} ${featuredCategory} ${featuredTagsRaw.join(" ")}`)
+    : "";
   const featuredCover = featured ? resolveCardCover(featured) : "";
   const featuredBlock = featured
-    ? `<a class="featured-card" href="${ARTICLES_PATH}/${encodeURIComponent(featured.slug)}" data-article-item data-tags="${escapeAttr(featuredTags)}" data-search="${escapeAttr(`${featured.title} ${featured.excerpt || ""} ${featuredTags}`.toLowerCase())}">
+    ? `<a class="featured-card" href="${ARTICLES_PATH}/${encodeURIComponent(featured.slug)}" data-article-item data-tags="${escapeAttr(featuredTags)}" data-search="${escapeAttr(featuredSearch)}">
   <div class="featured-media">
-    <img src="${escapeAttr(featuredCover)}" alt="" width="1200" height="630" loading="lazy" decoding="async">
+    <img src="${escapeAttr(featuredCover)}" alt="" width="1200" height="630" fetchpriority="high" decoding="async">
   </div>
   <div class="featured-body">
-    <span class="featured-flag">Najnowszy artykuł</span>
+    <span class="featured-flag">Najnowszy artykuł${featuredCategory ? ` · <span class="card-category">${escapeHtml(featuredCategory)}</span>` : ""}</span>
     <h2>${escapeHtml(featured.title)}</h2>
     <p>${escapeHtml(featured.excerpt || "Przeczytaj najnowszy tekst Świadka Dziejów.")}</p>
     <div class="featured-meta">
@@ -1796,9 +2074,12 @@ function renderIndex(articles, queryParams = new URLSearchParams()) {
   const cards = rest.length
     ? rest
         .map((article) => {
-          const itemTags = extractTags(article).map((t) => t.toLowerCase()).join("|");
+          const itemTagsRaw = extractTags(article);
+          const itemCategory = article.metadata?.category ? String(article.metadata.category).trim() : "";
+          const itemTags = itemTagsRaw.map((t) => foldPolish(t)).join("|");
+          const itemSearch = foldPolish(`${article.title} ${article.excerpt || ""} ${itemCategory} ${itemTagsRaw.join(" ")}`);
           const coverSrc = resolveCardCover(article);
-          return `<a class="card" href="${ARTICLES_PATH}/${encodeURIComponent(article.slug)}" data-article-item data-tags="${escapeAttr(itemTags)}" data-search="${escapeAttr(`${article.title} ${article.excerpt || ""} ${itemTags}`.toLowerCase())}">
+          return `<a class="card" href="${ARTICLES_PATH}/${encodeURIComponent(article.slug)}" data-article-item data-tags="${escapeAttr(itemTags)}" data-search="${escapeAttr(itemSearch)}">
   <div class="card-media">
     <img src="${escapeAttr(coverSrc)}" alt="" width="1200" height="630" loading="lazy" decoding="async">
   </div>
@@ -1806,7 +2087,9 @@ function renderIndex(articles, queryParams = new URLSearchParams()) {
     <div class="card-meta">
       <span class="date">${escapeHtml(formatDate(articleDate(article)))}</span>
       <span class="dot" aria-hidden="true"></span>
-      <span>${escapeHtml(readingLabel(article))}</span>
+      <span>${escapeHtml(readingLabel(article))}</span>${
+        itemCategory ? `\n      <span class="dot" aria-hidden="true"></span>\n      <span class="card-category">${escapeHtml(itemCategory)}</span>` : ""
+      }
     </div>
     <h3>${escapeHtml(article.title)}</h3>
     <p>${escapeHtml(article.excerpt || "Przeczytaj artykuł historyczny opublikowany przez Świadka Dziejów.")}</p>
@@ -1827,11 +2110,13 @@ ${rest.length ? `<section class="wrap grid-section"><h2 class="kicker grid-kicke
   return pageShell({
     title: "Artykuły historyczne",
     description: "Dłuższe artykuły historyczne Świadka Dziejów – eseje o ludziach, decyzjach i epokach.",
-    canonicalUrl: `${BASE_URL}${ARTICLES_PATH}`,
+    canonicalUrl: `${baseUrl}${ARTICLES_PATH}`,
     robotsMeta: hasFilter ? "noindex, follow" : "",
     ogType: "website",
     bodyClass: "page-index",
-    extraHead: collectionIndexJsonLd(allPublic),
+    extraHead: collectionIndexJsonLd(allPublic, baseUrl),
+    baseUrl,
+    nowMs,
     body: `<header class="wrap hero">
   <h1>Artykuły historyczne</h1>
   <p class="lead">Eseje o historii Polski i świata. Odkrywaj źródła, losy ludzi, przełomy technologiczne i decyzje, które zmieniały bieg dziejów.</p>
@@ -1841,30 +2126,40 @@ ${listBlock}`,
   });
 }
 
-function renderArticle(article, articles) {
+function renderArticle(article, articles, { baseUrl = DEFAULT_BASE_URL, nowMs = Date.now() } = {}) {
   const media = articleMedia(article);
   const sanitized = sanitizeHtml(media.html);
-  const { html: contentHtml, toc } = processContent(embedYouTube(sanitized));
+  const { html: processedHtml, toc } = processContent(embedYouTube(sanitized));
+
+  const featuredImg = normalizeFeaturedImage(article.featured_image);
+  const shouldInjectFeatured = Boolean(featuredImg?.url && !htmlContainsImageUrl(processedHtml, featuredImg.url));
+  const contentHtml = shouldInjectFeatured
+    ? `${renderFeaturedImageFigure(featuredImg)}${processedHtml}`
+    : prioritizeFirstBodyImage(processedHtml);
+
   const rawDescription =
     article.metadata?.meta_description ||
     article.excerpt ||
     stripTags(sanitized).slice(0, 180);
   const description = trimMetaDescription(rawDescription, 165);
-  const image = media.image || firstImageSrc(sanitized);
+  const image = resolveArticleLeadImage(article, sanitized, media);
+  const ogImageAlt = article.metadata?.og_image_alt || featuredImg?.alt || "";
   const published = isoDate(articleDate(article));
   const modified = [published, isoDate(article.updated_at)].filter(Boolean).sort().at(-1) || "";
-  const breadcrumbs = articleBreadcrumbs(article);
+  const breadcrumbs = articleBreadcrumbs(article, baseUrl);
   const tocBlock = renderToc(toc);
   const tags = renderTags(article);
-  const related = renderRelated(article, articles);
-  const shareUrl = encodeURIComponent(articleUrl(article));
+  const companion = renderCompanionLinks(article);
+  const related = renderRelated(article, articles, nowMs);
+  const category = article.metadata?.category ? String(article.metadata.category).trim() : "";
+  const shareUrl = encodeURIComponent(articleUrl(article, baseUrl));
   const shareText = encodeURIComponent(article.title);
-  const videoSchema = articleVideoJsonLd(article, contentHtml, description, published);
-  const faqSchema = articleFaqJsonLd(article);
+  const videoSchema = articleVideoJsonLd(article, contentHtml, description, published, baseUrl);
+  const faqSchema = articleFaqJsonLd(article, baseUrl);
   const authorName = article.metadata?.author_name || "Grzegorz Stuczyński";
 
   const extraSchemas = [
-    articleJsonLd(article, description, image, published, modified),
+    articleJsonLd(article, description, image, published, modified, baseUrl),
     breadcrumbs.schema,
     videoSchema,
     faqSchema,
@@ -1878,15 +2173,17 @@ function renderArticle(article, articles) {
     title: article.title,
     seoTitle: article.metadata?.seo_title || "",
     description,
-    canonicalUrl: articleUrl(article),
+    canonicalUrl: articleUrl(article, baseUrl),
     bodyClass: "page-article",
-    ogImage: image,
-    ogImageAlt: article.metadata?.og_image_alt || "",
+    ogImage: image || SITE_IMAGE,
+    ogImageAlt,
     extraHead: extraSchemas,
+    baseUrl,
+    nowMs,
     body: `<article class="article">
   <header class="wrap article-head">
     ${breadcrumbs.html}
-    <p class="kicker">Artykuł historyczny</p>
+    ${category ? `<p class="kicker article-category-badge">${escapeHtml(category)}</p>` : `<p class="kicker">Artykuł historyczny</p>`}
     <h1>${bindPolishPrepositions(escapeHtml(article.title))}</h1>
     ${article.excerpt ? `<p class="article-standfirst">${bindPolishPrepositions(escapeHtml(article.excerpt))}</p>` : ""}
     <div class="article-meta">
@@ -1895,7 +2192,7 @@ function renderArticle(article, articles) {
       <span>${escapeHtml(readingLabel(article))}</span>
     </div>
     ${tags}
-    <p class="editorial-note">Autor: <a href="/o-projekcie#autor">${escapeHtml(authorName)}</a> · Świadek Dziejów · <a href="https://www.youtube.com/@swiadek_dziejow" target="_blank" rel="noopener noreferrer" data-sd-placement="article_head">Kanał YouTube</a> · <a href="/o-projekcie#kontakt">Zgłoś uwagę do tekstu</a></p>
+    <p class="editorial-note">Autor: <a href="/o-projekcie#autor">${escapeHtml(authorName)}</a> · Świadek Dziejów · <a href="https://www.youtube.com/@swiadek_dziejow" target="_blank" rel="noopener noreferrer" data-sd-goal="outbound_youtube_click" data-sd-video="channel" data-sd-placement="article_head">Kanał YouTube</a> · <a href="/o-projekcie#kontakt">Zgłoś uwagę do tekstu</a></p>
   </header>
   <div class="article-body wrap${tocBlock ? " has-toc" : ""}">
     ${tocBlock ? `<div class="toc-col">${tocBlock}</div>` : ""}
@@ -1906,16 +2203,17 @@ function renderArticle(article, articles) {
       <span class="share-label">Udostępnij</span>
       <a class="share-link" href="https://www.facebook.com/sharer/sharer.php?u=${shareUrl}" target="_blank" rel="noopener noreferrer">Facebook</a>
       <a class="share-link" href="https://twitter.com/intent/tweet?url=${shareUrl}&text=${shareText}" target="_blank" rel="noopener noreferrer">X</a>
-      <a class="share-link" href="https://www.youtube.com/@swiadek_dziejow" target="_blank" rel="noopener noreferrer" data-sd-placement="article_share">Subskrybuj na YouTube</a>
+      <a class="share-link" href="https://www.youtube.com/@swiadek_dziejow" target="_blank" rel="noopener noreferrer" data-sd-goal="outbound_youtube_click" data-sd-video="channel" data-sd-placement="article_share">Subskrybuj na YouTube</a>
       <a class="share-link" href="${ARTICLES_PATH}">← Wszystkie artykuły</a>
     </div>
   </div>
 </article>
+${companion}
 ${related}`,
   });
 }
 
-function notFoundPage() {
+function notFoundPage({ baseUrl = DEFAULT_BASE_URL, nowMs = Date.now() } = {}) {
   return pageShell({
     title: "Nie znaleziono artykułu",
     description: "Nie znaleziono artykułu historycznego.",
@@ -1923,6 +2221,8 @@ function notFoundPage() {
     bodyClass: "page-error",
     activeSection: "",
     includeAnalytics: false,
+    baseUrl,
+    nowMs,
     body: `<section class="wrap hero error-hero">
   <p class="kicker">404</p>
   <h1>Nie znaleziono artykułu.</h1>
@@ -1932,25 +2232,25 @@ function notFoundPage() {
   });
 }
 
-function feedPayload(articles) {
+function feedPayload(articles, { baseUrl = DEFAULT_BASE_URL, nowMs = Date.now() } = {}) {
   return {
-    items: publicArticles(articles)
+    items: publicArticles(articles, nowMs)
       .slice(0, 6)
       .map((article) => ({
         title: article.title,
         slug: article.slug,
         excerpt: article.excerpt,
-        url: articleUrl(article),
+        url: articleUrl(article, baseUrl),
         published_at: articleDate(article),
       })),
   };
 }
 
-function feedXml(articles) {
-  const items = publicArticles(articles)
+function feedXml(articles, { baseUrl = DEFAULT_BASE_URL, nowMs = Date.now() } = {}) {
+  const items = publicArticles(articles, nowMs)
     .slice(0, 20)
     .map((article) => {
-      const url = articleUrl(article);
+      const url = articleUrl(article, baseUrl);
       const rawDate = articleDate(article) || article.updated_at;
       const parsedDate = rawDate ? new Date(rawDate) : null;
       const pubDate = parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate.toUTCString() : "";
@@ -1967,7 +2267,7 @@ function feedXml(articles) {
 <rss version="2.0">
 <channel>
   <title>Świadek Dziejów – artykuły historyczne</title>
-  <link>${BASE_URL}${ARTICLES_PATH}</link>
+  <link>${baseUrl}${ARTICLES_PATH}</link>
   <description>Dłuższe artykuły historyczne Świadka Dziejów.</description>
   <language>pl-PL</language>
 ${items}
@@ -1975,18 +2275,25 @@ ${items}
 </rss>`;
 }
 
-function sitemapXml(articles) {
-  const pub = publicArticles(articles);
-  const latestLastmod = pub
-    .map((article) => isoDate(article.updated_at || articleDate(article)))
-    .filter(Boolean)
-    .sort()
-    .at(-1);
+function latestPublicLastmod(articles, nowMs = Date.now()) {
+  const pub = publicArticles(articles, nowMs);
+  return (
+    pub
+      .map((article) => isoDate(article.updated_at || articleDate(article)))
+      .filter(Boolean)
+      .sort()
+      .at(-1) || ""
+  );
+}
+
+function sitemapXml(articles, { baseUrl = DEFAULT_BASE_URL, nowMs = Date.now() } = {}) {
+  const pub = publicArticles(articles, nowMs);
+  const latestLastmod = latestPublicLastmod(articles, nowMs);
 
   const urls = [
-    { loc: `${BASE_URL}${ARTICLES_PATH}`, lastmod: latestLastmod || "" },
+    { loc: `${baseUrl}${ARTICLES_PATH}`, lastmod: latestLastmod },
     ...pub.map((article) => ({
-      loc: articleUrl(article),
+      loc: articleUrl(article, baseUrl),
       lastmod: isoDate(article.updated_at || articleDate(article)),
     })),
   ];
@@ -2005,48 +2312,607 @@ ${body}
 </urlset>`;
 }
 
-/* ----------------------------------------------------------------------------
- * Request handling
- * ------------------------------------------------------------------------- */
+function sitemapIndexXml(
+  articles,
+  { baseUrl = DEFAULT_BASE_URL, nowMs = Date.now(), staticLastmod = "2026-12-01" } = {},
+) {
+  const articlesLastmod = latestPublicLastmod(articles, nowMs);
+  const entries = [
+    { loc: `${baseUrl}/sitemap-pages.xml`, lastmod: staticLastmod },
+    { loc: `${baseUrl}/historia-polski/sitemap-historia-polski.xml`, lastmod: staticLastmod },
+    { loc: `${baseUrl}/historia-technologii/sitemap.xml`, lastmod: staticLastmod },
+    { loc: `${baseUrl}${ARTICLES_PATH}/sitemap.xml`, lastmod: articlesLastmod },
+  ];
 
-function checkAndApplyMetricsCors(req, res) {
-  const origin = (req.headers.origin || "").trim();
-  res.setHeader("Vary", "Origin");
-  if (!origin) return true;
-  if (origin === ATLAS_CORS_ORIGIN) {
-    res.setHeader("Access-Control-Allow-Origin", ATLAS_CORS_ORIGIN);
-    res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-    res.setHeader("Access-Control-Max-Age", "86400");
-    return true;
-  }
-  if (
-    origin === BASE_URL ||
-    origin === "https://swiadek-dziejow.pl" ||
-    /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(origin)
-  ) {
-    return true;
-  }
-  return false;
+  const body = entries
+    .map(
+      (entry) =>
+        `  <sitemap><loc>${escapeHtml(entry.loc)}</loc>${entry.lastmod ? `<lastmod>${escapeHtml(entry.lastmod)}</lastmod>` : ""}</sitemap>`,
+    )
+    .join("\n");
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${body}
+</sitemapindex>\n`;
 }
 
-async function handleArticleMetrics(req, res) {
-  res.setHeader("Cache-Control", "no-store");
+/* ----------------------------------------------------------------------------
+ * Safe prototype-free metrics rollup helpers
+ * ------------------------------------------------------------------------- */
 
-  if (!checkAndApplyMetricsCors(req, res)) {
-    sendJson(res, 403, { error: "forbidden_origin" });
-    return;
+function createNullMap() {
+  return Object.create(null);
+}
+
+function createEmptyHostBucket() {
+  return {
+    pageviews: 0,
+    conversions: 0,
+    goals: createNullMap(),
+    by_day: createNullMap(),
+    by_article: createNullMap(),
+    by_video: createNullMap(),
+    by_path: createNullMap(),
+    by_utm_source: createNullMap(),
+  };
+}
+
+function createEmptyRollup() {
+  const hosts = createNullMap();
+  hosts["swiadek-dziejow.pl"] = createEmptyHostBucket();
+  hosts["atlas.swiadek-dziejow.pl"] = createEmptyHostBucket();
+  return {
+    schema_version: 1,
+    updated_at: null,
+    hosts,
+  };
+}
+
+function getOrCreateOwn(parent, key, factory, maxKeys = Infinity) {
+  if (!key || isUnsafeObjectKey(key)) return null;
+  if (Object.hasOwn(parent, key)) {
+    const existing = parent[key];
+    if (existing && typeof existing === "object" && !Array.isArray(existing)) {
+      return existing;
+    }
+    parent[key] = factory();
+    return parent[key];
+  }
+  if (Object.keys(parent).length >= maxKeys) return null;
+  parent[key] = factory();
+  return parent[key];
+}
+
+function incOwnCounter(mapObj, key, maxKeys = Infinity) {
+  if (!key || isUnsafeObjectKey(key)) return;
+  const has = Object.hasOwn(mapObj, key);
+  if (!has && Object.keys(mapObj).length >= maxKeys) return;
+  const prev = has && typeof mapObj[key] === "number" && Number.isFinite(mapObj[key]) ? mapObj[key] : 0;
+  mapObj[key] = prev + 1;
+}
+
+function applyMetricsEventToRollup(rollup, event, nowIso) {
+  const dayKey = nowIso.slice(0, 10);
+  const bucket = getOrCreateOwn(rollup.hosts, event.host, createEmptyHostBucket);
+  if (!bucket) return;
+
+  if (!Object.hasOwn(bucket.by_day, dayKey)) {
+    const days = Object.keys(bucket.by_day).sort();
+    while (days.length >= 366) {
+      delete bucket.by_day[days.shift()];
+    }
+    bucket.by_day[dayKey] = { pageviews: 0, conversions: 0, goals: createNullMap() };
+  }
+  const dayEntry = bucket.by_day[dayKey];
+  if (!dayEntry.goals || typeof dayEntry.goals !== "object") {
+    dayEntry.goals = createNullMap();
   }
 
-  if (req.method === "OPTIONS") {
-    withSecurityHeaders(res, "text/plain; charset=utf-8");
-    res.statusCode = 204;
-    res.end();
-    return;
+  if (event.event_type === "pageview") {
+    bucket.pageviews = (typeof bucket.pageviews === "number" ? bucket.pageviews : 0) + 1;
+    dayEntry.pageviews = (typeof dayEntry.pageviews === "number" ? dayEntry.pageviews : 0) + 1;
+    incOwnCounter(bucket.by_path, event.path, 500);
+    if (event.utm_source) {
+      incOwnCounter(bucket.by_utm_source, event.utm_source, 100);
+    }
+  } else {
+    bucket.conversions = (typeof bucket.conversions === "number" ? bucket.conversions : 0) + 1;
+    dayEntry.conversions = (typeof dayEntry.conversions === "number" ? dayEntry.conversions : 0) + 1;
+    incOwnCounter(bucket.goals, event.goal);
+    incOwnCounter(dayEntry.goals, event.goal);
   }
 
-  if (req.method === "GET") {
-    if (!CMS_SECRET) {
+  if (event.slug) {
+    const art = getOrCreateOwn(
+      bucket.by_article,
+      event.slug,
+      () => ({
+        pageviews: 0,
+        conversions: 0,
+        goals: createNullMap(),
+        videos: createNullMap(),
+      }),
+      300,
+    );
+    if (art) {
+      if (!art.goals || typeof art.goals !== "object") art.goals = createNullMap();
+      if (!art.videos || typeof art.videos !== "object") art.videos = createNullMap();
+      if (event.event_type === "pageview") {
+        art.pageviews = (typeof art.pageviews === "number" ? art.pageviews : 0) + 1;
+      } else {
+        art.conversions = (typeof art.conversions === "number" ? art.conversions : 0) + 1;
+        incOwnCounter(art.goals, event.goal);
+        if (event.video_id) {
+          const av = getOrCreateOwn(art.videos, event.video_id, createNullMap, 30);
+          if (av) incOwnCounter(av, event.goal);
+        }
+      }
+    }
+  }
+
+  if (event.event_type === "conversion" && event.video_id) {
+    const vid = getOrCreateOwn(bucket.by_video, event.video_id, createNullMap, 200);
+    if (vid) incOwnCounter(vid, event.goal);
+  }
+
+  rollup.updated_at = nowIso;
+}
+
+/* ----------------------------------------------------------------------------
+ * File lock, atomic fsync write & JSON body parsing
+ * ------------------------------------------------------------------------- */
+
+async function acquireFileLock(lockPath, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    try {
+      const handle = await fs.open(lockPath, "wx", 0o660);
+      await handle.writeFile(`${process.pid}:${Date.now()}\n`, "utf8");
+      await handle.close();
+      return async () => {
+        await fs.unlink(lockPath).catch(() => {});
+      };
+    } catch (err) {
+      if (err?.code !== "EEXIST") throw err;
+      try {
+        const stat = await fs.stat(lockPath);
+        if (Date.now() - stat.mtimeMs > 30000) {
+          await fs.unlink(lockPath).catch(() => {});
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error("Timed out waiting for articles lock.");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+  }
+}
+
+async function atomicWriteText(targetPath, content, mode = 0o660) {
+  await fs.mkdir(path.dirname(targetPath), { recursive: true, mode: 0o770 });
+  const tempFile = `${targetPath}.${process.pid}.${Date.now()}.${crypto.randomUUID()}.tmp`;
+  let handle = null;
+  try {
+    handle = await fs.open(tempFile, "wx", mode);
+    await handle.writeFile(content, "utf8");
+    await handle.sync();
+    await handle.close();
+    handle = null;
+    await fs.rename(tempFile, targetPath);
+    try {
+      const dirHandle = await fs.open(path.dirname(targetPath), "r");
+      try {
+        await dirHandle.sync();
+      } finally {
+        await dirHandle.close();
+      }
+    } catch {
+      // Directory fsync is best-effort across filesystems.
+    }
+  } catch (err) {
+    if (handle) {
+      await handle.close().catch(() => {});
+    }
+    await fs.unlink(tempFile).catch(() => {});
+    throw err;
+  }
+}
+
+function parseBody(req, maxBytes = MAX_BODY_BYTES) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    let settled = false;
+    const chunks = [];
+
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (settled) {
+        if (size > MAX_BODY_BYTES * 2) req.destroy();
+        return;
+      }
+      if (size > maxBytes) {
+        settled = true;
+        chunks.length = 0;
+        req.resume();
+        reject(Object.assign(new Error("Request body too large"), { statusCode: 413 }));
+        return;
+      }
+      chunks.push(chunk);
+    });
+
+    req.on("error", (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
+    req.on("end", () => {
+      if (settled) return;
+      settled = true;
+      try {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        reject(Object.assign(new Error("Invalid JSON body"), { statusCode: 400 }));
+      }
+    });
+  });
+}
+
+/* ----------------------------------------------------------------------------
+ * CMS Server Factory (isolated state, injectable clock, buffered metrics, graceful shutdown)
+ * ------------------------------------------------------------------------- */
+
+export function createCmsServer(options = {}) {
+  const explicitDataFile = (options.dataFile ?? process.env.ARTICLES_DATA_FILE ?? "").trim();
+  const explicitDataDir = (options.dataDir ?? process.env.ARTICLES_DATA_DIR ?? "").trim();
+  const dataDir = explicitDataFile
+    ? path.dirname(explicitDataFile)
+    : explicitDataDir || path.join(__dirname, ".local-data");
+  const dataFile = explicitDataFile || path.join(dataDir, "articles.json");
+  const rollupFile = path.join(dataDir, "analytics-rollup.json");
+  const rollupLockFile = `${rollupFile}.lock`;
+  const baseUrl = String(options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+  const cmsSecret = String(options.cmsSecret ?? process.env.MUMRO_CMS_SECRET ?? "");
+  const staticLastmod = String(options.sitemapStaticLastmod ?? process.env.SITEMAP_STATIC_LASTMOD ?? "2026-12-01");
+  const nowFn = typeof options.nowFn === "function" ? options.nowFn : () => Date.now();
+  const metricsFlushMs = Math.max(
+    0,
+    Number(options.metricsFlushMs ?? process.env.METRICS_FLUSH_MS ?? 1200) || 0,
+  );
+  const allowLocalhostCors =
+    options.allowLocalhostCors !== undefined
+      ? Boolean(options.allowLocalhostCors)
+      : process.env.ALLOW_LOCALHOST_CORS === "1" ||
+        (process.env.NODE_ENV !== "production" && process.env.ALLOW_LOCALHOST_CORS !== "0");
+  const seedOnEmpty =
+    options.seedOnEmpty !== undefined
+      ? Boolean(options.seedOnEmpty)
+      : !explicitDataDir && !explicitDataFile && process.env.ARTICLES_SEED_ON_EMPTY !== "0";
+
+  let writeQueue = Promise.resolve();
+  let metricsWriteQueue = Promise.resolve();
+  let articlesCache = null;
+  let renderCache = { versionKey: "", entries: new Map() };
+  let rollupCache = null;
+  let pendingMetricsEvents = [];
+  let metricsFlushTimer = null;
+  let renderCacheHits = 0;
+  let renderCacheMisses = 0;
+
+  function isAuthorized(req) {
+    const header = req.headers.authorization || "";
+    const token = header.startsWith("Bearer ") ? header.slice("Bearer ".length) : "";
+    return compareToken(token, cmsSecret);
+  }
+
+  function withWriteLock(fn) {
+    const next = writeQueue.then(fn, fn);
+    writeQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  function withMetricsWriteLock(fn) {
+    const next = metricsWriteQueue.then(fn, fn);
+    metricsWriteQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  function getCachedRender(routeKey, articles, computeFn, nowMs = nowFn()) {
+    const year = new Date(nowMs).getUTCFullYear();
+    const schedSig = scheduledVisibilitySignature(articles, nowMs);
+    const vKey = articlesCache
+      ? `${articlesCache.file}:${articlesCache.mtimeMs}:${articlesCache.size}:${year}:${schedSig}`
+      : "";
+    if (!vKey) {
+      renderCacheMisses += 1;
+      return computeFn();
+    }
+    if (renderCache.versionKey !== vKey) {
+      renderCache = { versionKey: vKey, entries: new Map() };
+    }
+    if (renderCache.entries.has(routeKey)) {
+      renderCacheHits += 1;
+      return renderCache.entries.get(routeKey);
+    }
+    renderCacheMisses += 1;
+    const rendered = computeFn();
+    if (renderCache.entries.size < 512) {
+      renderCache.entries.set(routeKey, rendered);
+    }
+    return rendered;
+  }
+
+  async function ensureDataFile() {
+    await fs.mkdir(dataDir, { recursive: true, mode: 0o770 });
+    try {
+      await fs.access(dataFile);
+    } catch (err) {
+      if (err?.code !== "ENOENT") throw err;
+      if (seedOnEmpty) {
+        try {
+          const seedRaw = await fs.readFile(SEED_FILE, "utf8");
+          JSON.parse(seedRaw);
+          await atomicWriteText(dataFile, seedRaw, 0o660);
+          return;
+        } catch {
+          // Fall back to empty array if seed file is absent.
+        }
+      }
+      await atomicWriteText(dataFile, "[]\n", 0o660);
+    }
+  }
+
+  async function loadArticles({ bypassCache = false } = {}) {
+    await ensureDataFile();
+    const stat = await fs.stat(dataFile);
+
+    if (
+      !bypassCache &&
+      articlesCache &&
+      articlesCache.file === dataFile &&
+      articlesCache.mtimeMs === stat.mtimeMs &&
+      articlesCache.size === stat.size
+    ) {
+      return articlesCache.items;
+    }
+
+    const raw = await fs.readFile(dataFile, "utf8");
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      throw new Error("Invalid articles store: root value must be an array.");
+    }
+
+    const items = parsed.map(normalizeArticleText);
+    articlesCache = {
+      file: dataFile,
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      items,
+    };
+    return items;
+  }
+
+  async function saveArticles(articles) {
+    await ensureDataFile();
+    const serialized = `${JSON.stringify(articles, null, 2)}\n`;
+    await atomicWriteText(dataFile, serialized, 0o660);
+    const stat = await fs.stat(dataFile);
+    articlesCache = {
+      file: dataFile,
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      items: articles.map(normalizeArticleText),
+    };
+    renderCache = { versionKey: "", entries: new Map() };
+  }
+
+  async function loadMetricsRollup({ bypassCache = false } = {}) {
+    await fs.mkdir(dataDir, { recursive: true, mode: 0o770 });
+    let stat = null;
+    try {
+      stat = await fs.stat(rollupFile);
+    } catch (err) {
+      if (err?.code !== "ENOENT") throw err;
+      return createEmptyRollup();
+    }
+
+    if (
+      !bypassCache &&
+      rollupCache &&
+      rollupCache.file === rollupFile &&
+      rollupCache.mtimeMs === stat.mtimeMs &&
+      rollupCache.size === stat.size
+    ) {
+      return rollupCache.data;
+    }
+
+    const raw = await fs.readFile(rollupFile, "utf8");
+    const parsed = JSON.parse(raw);
+    const data =
+      parsed && typeof parsed === "object" && !Array.isArray(parsed) && parsed.hosts && typeof parsed.hosts === "object"
+        ? parsed
+        : createEmptyRollup();
+    for (const host of ALLOWED_ANALYTICS_HOSTS) {
+      if (!Object.hasOwn(data.hosts, host) || !data.hosts[host] || typeof data.hosts[host] !== "object") {
+        data.hosts[host] = createEmptyHostBucket();
+      }
+    }
+    rollupCache = { file: rollupFile, mtimeMs: stat.mtimeMs, size: stat.size, data };
+    return data;
+  }
+
+  async function flushMetricsBuffer() {
+    if (metricsFlushTimer) {
+      clearTimeout(metricsFlushTimer);
+      metricsFlushTimer = null;
+    }
+
+    return withMetricsWriteLock(async () => {
+      const batch = pendingMetricsEvents.splice(0, pendingMetricsEvents.length);
+      if (!batch.length) return;
+      try {
+        await fs.mkdir(dataDir, { recursive: true, mode: 0o770 });
+        const release = await acquireFileLock(rollupLockFile);
+        try {
+          const rollup = await loadMetricsRollup({ bypassCache: true });
+          for (const { event, nowIso } of batch) {
+            applyMetricsEventToRollup(rollup, event, nowIso);
+          }
+          const serialized = `${JSON.stringify(rollup, null, 2)}\n`;
+          await atomicWriteText(rollupFile, serialized, 0o660);
+          const stat = await fs.stat(rollupFile);
+          rollupCache = { file: rollupFile, mtimeMs: stat.mtimeMs, size: stat.size, data: rollup };
+        } finally {
+          await release();
+        }
+      } catch (err) {
+        if (pendingMetricsEvents.length + batch.length <= MAX_PENDING_METRICS) {
+          pendingMetricsEvents = [...batch, ...pendingMetricsEvents];
+        }
+        throw err;
+      }
+    });
+  }
+
+  function enqueueMetricsEvent(event) {
+    const nowIso = new Date(nowFn()).toISOString();
+    if (pendingMetricsEvents.length < MAX_PENDING_METRICS) {
+      pendingMetricsEvents.push({ event, nowIso });
+    }
+    if (metricsFlushMs === 0 || pendingMetricsEvents.length >= METRICS_IMMEDIATE_FLUSH_THRESHOLD) {
+      return flushMetricsBuffer();
+    }
+    if (!metricsFlushTimer) {
+      metricsFlushTimer = setTimeout(() => {
+        metricsFlushTimer = null;
+        flushMetricsBuffer().catch(() => {});
+      }, metricsFlushMs);
+      if (typeof metricsFlushTimer.unref === "function") {
+        metricsFlushTimer.unref();
+      }
+    }
+    return Promise.resolve();
+  }
+
+  async function upsertArticle(payload) {
+    return withWriteLock(async () => {
+      const releaseLock = await acquireFileLock(`${dataFile}.lock`);
+      try {
+        const articles = await loadArticles({ bypassCache: true });
+        const { stored, unchanged } = toStoredArticle(payload, articles, nowFn());
+        const existingIndex = articles.findIndex(
+          (article) => article.external_id === stored.external_id || article.source_key === stored.source_key,
+        );
+
+        if (existingIndex >= 0) {
+          if (unchanged) {
+            return articles[existingIndex];
+          }
+          articles[existingIndex] = stored;
+        } else {
+          articles.push(stored);
+        }
+
+        await saveArticles(articles);
+        return stored;
+      } finally {
+        await releaseLock();
+      }
+    });
+  }
+
+  function checkAndApplyMetricsCors(req, res) {
+    const origin = (req.headers.origin || "").trim();
+    res.setHeader("Vary", "Origin");
+    if (!origin) return true;
+    if (origin === ATLAS_CORS_ORIGIN) {
+      res.setHeader("Access-Control-Allow-Origin", ATLAS_CORS_ORIGIN);
+      res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+      res.setHeader("Access-Control-Max-Age", "86400");
+      return true;
+    }
+    if (origin === baseUrl || origin === "https://swiadek-dziejow.pl") {
+      return true;
+    }
+    if (allowLocalhostCors && /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(origin)) {
+      return true;
+    }
+    return false;
+  }
+
+  async function handleArticleMetrics(req, res) {
+    res.setHeader("Cache-Control", "no-store");
+
+    if (!checkAndApplyMetricsCors(req, res)) {
+      sendJson(res, 403, { error: "forbidden_origin" });
+      return;
+    }
+
+    if (req.method === "OPTIONS") {
+      withSecurityHeaders(res, "text/plain; charset=utf-8");
+      res.statusCode = 204;
+      res.end();
+      return;
+    }
+
+    if (req.method === "GET") {
+      if (!cmsSecret) {
+        sendJson(res, 503, { error: "cms_secret_not_configured" });
+        return;
+      }
+      if (!isAuthorized(req)) {
+        sendJson(res, 401, { error: "unauthorized" });
+        return;
+      }
+      await flushMetricsBuffer();
+      const rollup = await loadMetricsRollup();
+      sendJson(res, 200, rollup);
+      return;
+    }
+
+    if (req.method !== "POST") {
+      res.setHeader("Allow", "GET, POST, OPTIONS");
+      sendJson(res, 405, { error: "method_not_allowed" });
+      return;
+    }
+
+    if (BOT_UA_REGEX.test(req.headers["user-agent"] || "")) {
+      sendJson(res, 202, { ok: true, ignored: "bot" });
+      return;
+    }
+
+    try {
+      const payload = await parseBody(req, MAX_METRICS_BODY_BYTES);
+      const validationError = validateMetricsPayload(payload);
+      if (validationError) {
+        sendJson(res, 422, { error: "validation_error", message: validationError });
+        return;
+      }
+      await enqueueMetricsEvent(payload);
+      sendJson(res, 202, { ok: true });
+    } catch (error) {
+      const statusCode = error.statusCode || 500;
+      sendJson(res, statusCode, {
+        error: statusCode === 500 ? "internal_error" : "request_error",
+        message: statusCode === 500 ? "Internal error." : error.message,
+      });
+    }
+  }
+
+  async function handleCms(req, res) {
+    if (!cmsSecret) {
       sendJson(res, 503, { error: "cms_secret_not_configured" });
       return;
     }
@@ -2054,303 +2920,272 @@ async function handleArticleMetrics(req, res) {
       sendJson(res, 401, { error: "unauthorized" });
       return;
     }
-    const rollup = await loadMetricsRollup();
-    sendJson(res, 200, rollup);
-    return;
-  }
 
-  if (req.method !== "POST") {
-    res.setHeader("Allow", "GET, POST, OPTIONS");
-    sendJson(res, 405, { error: "method_not_allowed" });
-    return;
-  }
-
-  if (BOT_UA_REGEX.test(req.headers["user-agent"] || "")) {
-    sendJson(res, 202, { ok: true, ignored: "bot" });
-    return;
-  }
-
-  try {
-    const payload = await parseBody(req, MAX_METRICS_BODY_BYTES);
-    const validationError = validateMetricsPayload(payload);
-    if (validationError) {
-      sendJson(res, 422, { error: "validation_error", message: validationError });
-      return;
-    }
-    await recordMetricsEvent(payload);
-    sendJson(res, 202, { ok: true });
-  } catch (error) {
-    const statusCode = error.statusCode || 500;
-    sendJson(res, statusCode, {
-      error: statusCode === 500 ? "internal_error" : "request_error",
-      message: statusCode === 500 ? "Internal error." : error.message,
-    });
-  }
-}
-
-async function handleCms(req, res) {
-  if (!CMS_SECRET) {
-    sendJson(res, 503, { error: "cms_secret_not_configured" });
-    return;
-  }
-  if (!isAuthorized(req)) {
-    sendJson(res, 401, { error: "unauthorized" });
-    return;
-  }
-
-  if (req.method === "GET") {
-    sendJson(res, 200, { ok: true, service: "swiadek-dziejow-articles-cms" });
-    return;
-  }
-
-  if (req.method !== "POST") {
-    res.setHeader("Allow", "GET, POST");
-    sendJson(res, 405, { error: "method_not_allowed" });
-    return;
-  }
-
-  try {
-    const payload = await parseBody(req);
-    const validationError = validatePayload(payload);
-    if (validationError) {
-      sendJson(res, 422, { error: "validation_error", message: validationError });
+    if (req.method === "GET") {
+      sendJson(res, 200, { ok: true, service: "swiadek-dziejow-articles-cms" });
       return;
     }
 
-    const saved = await upsertArticle(payload);
-    sendJson(res, 200, {
-      external_id: saved.external_id,
-      external_url: saved.status === "draft" ? null : articleUrl(saved),
-      status: saved.status,
-    });
-  } catch (error) {
-    const statusCode = error.statusCode || 500;
-    sendJson(res, statusCode, {
-      error: statusCode === 500 ? "internal_error" : "request_error",
-      message: statusCode === 500 ? "Internal error." : error.message,
-    });
-  }
-}
+    if (req.method !== "POST") {
+      res.setHeader("Allow", "GET, POST");
+      sendJson(res, 405, { error: "method_not_allowed" });
+      return;
+    }
 
-function redirectCanonical(res, url, pathname) {
-  if (url.pathname === pathname) return false;
-  res.writeHead(301, { Location: pathname + url.search }).end();
-  return true;
-}
-
-async function handlePublic(req, res, url, pathname) {
-  const articles = await loadArticles();
-
-  if (pathname === ARTICLES_PATH) {
-    if (redirectCanonical(res, url, pathname)) return;
-    const html = url.search
-      ? renderIndex(articles, url.searchParams)
-      : getCachedRender("index", () => renderIndex(articles, url.searchParams));
-    sendHtml(res, 200, html);
-    return;
-  }
-
-  if (pathname === `${ARTICLES_PATH}/feed.json`) {
-    if (redirectCanonical(res, url, pathname)) return;
-    res.setHeader("Cache-Control", "no-store");
-    sendJson(res, 200, getCachedRender("feed.json", () => feedPayload(articles)));
-    return;
-  }
-
-  if (pathname === `${ARTICLES_PATH}/feed.xml`) {
-    if (redirectCanonical(res, url, pathname)) return;
-    res.setHeader("Cache-Control", "public, max-age=600");
-    sendXml(res, 200, getCachedRender("feed.xml", () => feedXml(articles)));
-    return;
-  }
-
-  if (pathname === `${ARTICLES_PATH}/sitemap.xml`) {
-    if (redirectCanonical(res, url, pathname)) return;
-    res.setHeader("Cache-Control", "public, max-age=600");
-    sendXml(res, 200, getCachedRender("sitemap.xml", () => sitemapXml(articles)));
-    return;
-  }
-
-  const slugMatch = pathname.match(/^\/artykuly-historyczne\/([^/]+)$/);
-  if (slugMatch) {
-    let slug;
     try {
-      slug = decodeURIComponent(slugMatch[1]);
+      const payload = await parseBody(req);
+      const validationError = validatePayload(payload);
+      if (validationError) {
+        sendJson(res, 422, { error: "validation_error", message: validationError });
+        return;
+      }
+
+      const saved = await upsertArticle(payload);
+      sendJson(res, 200, {
+        external_id: saved.external_id,
+        external_url: saved.status === "draft" ? null : articleUrl(saved, baseUrl),
+        status: saved.status,
+      });
     } catch (error) {
-      if (!(error instanceof URIError)) throw error;
-      sendHtml(res, 404, notFoundPage());
-      return;
+      const statusCode = error.statusCode || 500;
+      sendJson(res, statusCode, {
+        error: statusCode === 500 ? "internal_error" : "request_error",
+        message: statusCode === 500 ? "Internal error." : error.message,
+      });
     }
-
-    const pub = publicArticles(articles);
-    const article = pub.find((item) => item.slug === slug);
-    if (article) {
-      if (redirectCanonical(res, url, `${ARTICLES_PATH}/${encodeURIComponent(article.slug)}`)) return;
-      sendHtml(
-        res,
-        200,
-        getCachedRender(`article:${article.slug}`, () => renderArticle(article, articles)),
-      );
-      return;
-    }
-
-    // 301 redirect from historical permalinks preserved in previous_slugs
-    const movedArticle = pub.find(
-      (item) => Array.isArray(item.previous_slugs) && item.previous_slugs.includes(slug),
-    );
-    if (movedArticle) {
-      res
-        .writeHead(301, {
-          Location: `${ARTICLES_PATH}/${encodeURIComponent(movedArticle.slug)}${url.search}`,
-        })
-        .end();
-      return;
-    }
-
-    sendHtml(res, 404, notFoundPage());
-    return;
   }
 
-  sendJson(res, 404, { error: "not_found" });
-}
+  function redirectCanonical(res, url, pathname) {
+    if (url.pathname === pathname) return false;
+    res.writeHead(301, { Location: pathname + url.search }).end();
+    return true;
+  }
 
-async function handler(req, res) {
-  try {
-    const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
-    const pathname = url.pathname.replace(/\/+$/, "") || "/";
-
-    if (pathname === "/api/mumro/articles") {
-      await handleCms(req, res);
+  async function handlePublic(req, res, url, pathname) {
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      res.setHeader("Allow", "GET, HEAD");
+      sendJson(res, 405, { error: "method_not_allowed" });
       return;
     }
 
-    if (pathname === "/api/mumro/article-metrics") {
-      await handleArticleMetrics(req, res);
+    const nowMs = nowFn();
+    const articles = await loadArticles();
+
+    if (pathname === "/sitemap.xml") {
+      if (redirectCanonical(res, url, pathname)) return;
+      const xml = getCachedRender(
+        "sitemap-index.xml",
+        articles,
+        () => sitemapIndexXml(articles, { baseUrl, nowMs, staticLastmod }),
+        nowMs,
+      );
+      sendCached(req, res, {
+        contentType: "application/xml; charset=utf-8",
+        body: xml,
+        cacheControl: "public, max-age=600",
+      });
       return;
     }
 
-    if (pathname === ARTICLES_PATH || pathname.startsWith(`${ARTICLES_PATH}/`)) {
-      await handlePublic(req, res, url, pathname);
+    if (pathname === ARTICLES_PATH) {
+      if (redirectCanonical(res, url, pathname)) return;
+      const hasFilter = Boolean(
+        (url.searchParams.get("q") || "").trim() || (url.searchParams.get("tag") || "").trim(),
+      );
+      const html = hasFilter
+        ? renderIndex(articles, url.searchParams, { baseUrl, nowMs })
+        : getCachedRender(
+            "index",
+            articles,
+            () => renderIndex(articles, new URLSearchParams(), { baseUrl, nowMs }),
+            nowMs,
+          );
+      sendCached(req, res, {
+        contentType: "text/html; charset=utf-8",
+        body: html,
+      });
+      return;
+    }
+
+    if (pathname === `${ARTICLES_PATH}/feed.json`) {
+      if (redirectCanonical(res, url, pathname)) return;
+      const data = getCachedRender(
+        "feed.json",
+        articles,
+        () => feedPayload(articles, { baseUrl, nowMs }),
+        nowMs,
+      );
+      sendCached(req, res, {
+        contentType: "application/json; charset=utf-8",
+        body: data,
+        cacheControl: "no-store",
+      });
+      return;
+    }
+
+    if (pathname === `${ARTICLES_PATH}/feed.xml`) {
+      if (redirectCanonical(res, url, pathname)) return;
+      const xml = getCachedRender(
+        "feed.xml",
+        articles,
+        () => feedXml(articles, { baseUrl, nowMs }),
+        nowMs,
+      );
+      sendCached(req, res, {
+        contentType: "application/xml; charset=utf-8",
+        body: xml,
+        cacheControl: "public, max-age=600",
+      });
+      return;
+    }
+
+    if (pathname === `${ARTICLES_PATH}/sitemap.xml`) {
+      if (redirectCanonical(res, url, pathname)) return;
+      const xml = getCachedRender(
+        "sitemap.xml",
+        articles,
+        () => sitemapXml(articles, { baseUrl, nowMs }),
+        nowMs,
+      );
+      sendCached(req, res, {
+        contentType: "application/xml; charset=utf-8",
+        body: xml,
+        cacheControl: "public, max-age=600",
+      });
+      return;
+    }
+
+    const slugMatch = pathname.match(/^\/artykuly-historyczne\/([^/]+)$/);
+    if (slugMatch) {
+      let slug;
+      try {
+        slug = decodeURIComponent(slugMatch[1]);
+      } catch (error) {
+        if (!(error instanceof URIError)) throw error;
+        sendHtml(res, 404, notFoundPage({ baseUrl, nowMs }), req);
+        return;
+      }
+
+      const pub = publicArticles(articles, nowMs);
+      const article = pub.find((item) => item.slug === slug);
+      if (article) {
+        if (redirectCanonical(res, url, `${ARTICLES_PATH}/${encodeURIComponent(article.slug)}`)) return;
+        const html = getCachedRender(
+          `article:${article.slug}`,
+          articles,
+          () => renderArticle(article, articles, { baseUrl, nowMs }),
+          nowMs,
+        );
+        sendCached(req, res, {
+          contentType: "text/html; charset=utf-8",
+          body: html,
+        });
+        return;
+      }
+
+      // 301 redirect from historical permalinks preserved in previous_slugs
+      const movedArticle = pub.find(
+        (item) => Array.isArray(item.previous_slugs) && item.previous_slugs.includes(slug),
+      );
+      if (movedArticle) {
+        res
+          .writeHead(301, {
+            Location: `${ARTICLES_PATH}/${encodeURIComponent(movedArticle.slug)}${url.search}`,
+          })
+          .end();
+        return;
+      }
+
+      sendHtml(res, 404, notFoundPage({ baseUrl, nowMs }), req);
       return;
     }
 
     sendJson(res, 404, { error: "not_found" });
-  } catch {
-    sendJson(res, 500, { error: "internal_error", message: "Internal error." });
   }
+
+  async function handler(req, res) {
+    try {
+      const rawHost = String(req.headers.host || "localhost").trim();
+      if (!rawHost || /[\s/\\<>]/.test(rawHost)) {
+        sendJson(res, 400, { error: "bad_request", message: "Invalid Host header." });
+        return;
+      }
+      let url;
+      try {
+        url = new URL(req.url || "/", `http://${rawHost}`);
+      } catch {
+        sendJson(res, 400, { error: "bad_request", message: "Invalid request URL or Host header." });
+        return;
+      }
+
+      const pathname = url.pathname.replace(/\/+$/, "") || "/";
+
+      if (pathname === "/api/mumro/articles") {
+        await handleCms(req, res);
+        return;
+      }
+
+      if (pathname === "/api/mumro/article-metrics") {
+        await handleArticleMetrics(req, res);
+        return;
+      }
+
+      if (pathname === "/sitemap.xml" || pathname === ARTICLES_PATH || pathname.startsWith(`${ARTICLES_PATH}/`)) {
+        await handlePublic(req, res, url, pathname);
+        return;
+      }
+
+      sendJson(res, 404, { error: "not_found" });
+    } catch {
+      sendJson(res, 500, { error: "internal_error", message: "Internal error." });
+    }
+  }
+
+  const server = http.createServer(handler);
+  let closingPromise = null;
+
+  async function close() {
+    if (closingPromise) return closingPromise;
+    closingPromise = (async () => {
+      if (server.listening) {
+        await new Promise((resolve) => server.close(() => resolve()));
+      }
+      await flushMetricsBuffer().catch(() => {});
+      await Promise.allSettled([writeQueue, metricsWriteQueue]);
+    })();
+    return closingPromise;
+  }
+
+  return {
+    server,
+    ensureDataFile,
+    flushMetricsBuffer,
+    close,
+    getStats: () => ({
+      renderCacheHits,
+      renderCacheMisses,
+      pendingMetricsCount: pendingMetricsEvents.length,
+    }),
+  };
 }
 
-/* ----------------------------------------------------------------------------
- * Progressive-enhancement script (allowed via SHA-256 CSP hash)
- * ------------------------------------------------------------------------- */
+const isDirectMain =
+  Boolean(process.argv[1]) && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
-const PAGE_SCRIPT = `
-(function () {
-  document.documentElement.classList.add("js-nav");
+if (isDirectMain) {
+  const cms = createCmsServer();
+  await cms.ensureDataFile();
 
-  var navToggle = document.querySelector(".nav-toggle");
-  var navLinks = document.getElementById("siteLinks");
-  if (navToggle && navLinks) {
-    var closeMenu = function (restoreFocus) {
-      navLinks.classList.remove("open");
-      navToggle.setAttribute("aria-expanded", "false");
-      navToggle.setAttribute("aria-label", "Otwórz menu");
-      if (restoreFocus) navToggle.focus();
-    };
-    navToggle.addEventListener("click", function () {
-      var open = navLinks.classList.toggle("open");
-      navToggle.setAttribute("aria-expanded", open ? "true" : "false");
-      navToggle.setAttribute("aria-label", open ? "Zamknij menu" : "Otwórz menu");
-    });
-    navLinks.addEventListener("click", function (event) {
-      if (event.target.closest("a")) closeMenu(false);
-    });
-    document.addEventListener("keydown", function (event) {
-      if (event.key === "Escape" && navLinks.classList.contains("open")) closeMenu(true);
-    });
-    document.addEventListener("click", function (event) {
-      if (!event.target.closest(".site-header")) closeMenu(false);
-    });
-  }
+  const onSignal = () => {
+    cms
+      .close()
+      .then(() => process.exit(0))
+      .catch(() => process.exit(1));
+  };
+  process.once("SIGTERM", onSignal);
+  process.once("SIGINT", onSignal);
 
-  var bar = document.querySelector(".reading-progress span");
-  var article = document.querySelector(".article-body");
-  if (bar && article) {
-    var update = function () {
-      var rect = article.getBoundingClientRect();
-      var total = rect.height - window.innerHeight;
-      var scrolled = Math.min(Math.max(-rect.top, 0), Math.max(total, 1));
-      bar.style.width = (total > 0 ? (scrolled / total) * 100 : 0) + "%";
-    };
-    window.addEventListener("scroll", update, { passive: true });
-    window.addEventListener("resize", update, { passive: true });
-    update();
-  }
-
-  var ytButtons = Array.prototype.slice.call(document.querySelectorAll(".yt-frame"));
-  ytButtons.forEach(function (button) {
-    button.addEventListener("click", function () {
-      var id = button.getAttribute("data-yt");
-      if (!id) return;
-      var iframe = document.createElement("iframe");
-      iframe.className = "yt-iframe";
-      iframe.src = "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(id) + "?autoplay=1&rel=0";
-      iframe.title = button.getAttribute("aria-label") || "Film YouTube";
-      iframe.setAttribute("allow", "autoplay; encrypted-media; picture-in-picture");
-      iframe.setAttribute("allowfullscreen", "");
-      iframe.setAttribute("loading", "lazy");
-      button.replaceWith(iframe);
-      iframe.focus();
-    });
+  cms.server.listen(DEFAULT_PORT, DEFAULT_HOST, () => {
+    console.log(`Articles CMS listening on http://${DEFAULT_HOST}:${cms.server.address().port}`);
   });
-
-  var tocLinks = Array.prototype.slice.call(document.querySelectorAll(".toc-item a"));
-  if (tocLinks.length && "IntersectionObserver" in window) {
-    var map = {};
-    tocLinks.forEach(function (link) {
-      var id = link.getAttribute("href").slice(1);
-      map[id] = link.parentElement;
-    });
-    var observer = new IntersectionObserver(function (entries) {
-      entries.forEach(function (entry) {
-        if (entry.isIntersecting) {
-          tocLinks.forEach(function (l) { l.parentElement.classList.remove("is-active"); });
-          var active = map[entry.target.id];
-          if (active) active.classList.add("is-active");
-        }
-      });
-    }, { rootMargin: "-18% 0px -68% 0px" });
-    document.querySelectorAll(".content-heading").forEach(function (heading) {
-      observer.observe(heading);
-    });
-  }
-
-  var searchInput = document.getElementById("articleSearch");
-  var statusEl = document.getElementById("filterStatus");
-  var items = Array.prototype.slice.call(document.querySelectorAll("[data-article-item]"));
-  if (searchInput && items.length) {
-    searchInput.addEventListener("input", function () {
-      var q = searchInput.value.trim().toLowerCase();
-      var visibleCount = 0;
-      items.forEach(function (el) {
-        var hay = el.getAttribute("data-search") || "";
-        var match = !q || hay.indexOf(q) !== -1;
-        el.hidden = !match;
-        if (match) visibleCount += 1;
-      });
-      if (statusEl) {
-        statusEl.textContent = q ? "Pasujące artykuły: " + visibleCount : "";
-      }
-    });
-  }
-})();
-`;
-
-const PAGE_SCRIPT_HASH = crypto.createHash("sha256").update(PAGE_SCRIPT).digest("base64");
-
-await ensureDataFile();
-
-const server = http.createServer(handler);
-server.listen(PORT, HOST, () => {
-  console.log(`Articles CMS listening on http://${HOST}:${server.address().port}`);
-});
+}
