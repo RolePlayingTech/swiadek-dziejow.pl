@@ -31,7 +31,6 @@ NGINX_SNIPPETS_DIR="${DEPLOY_NGINX_SNIPPETS_DIR:-/etc/nginx/snippets}"
 NGINX_BACKUP_DIR="${DEPLOY_NGINX_BACKUP_DIR:-/var/backups/swiadek-nginx}"
 SYSTEMD_DIR="${DEPLOY_SYSTEMD_DIR:-/etc/systemd/system}"
 SBIN_DIR="${DEPLOY_SBIN_DIR:-/usr/local/sbin}"
-TECH_SHELL_DIR="${DEPLOY_TECH_SHELL_DIR:-/var/www/historia-technologii-shell}"
 
 DRY_RUN=0
 WITH_SYSTEM=0
@@ -189,8 +188,8 @@ if [[ "$WITH_SYSTEM" -eq 1 ]]; then
   echo "[deploy] 6/7 Staging backups and updating systemd, ops scripts & Nginx configuration..."
   STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
   SNAP_DIR="${NGINX_BACKUP_DIR}/${STAMP}"
-  run_priv mkdir -p "$NGINX_SNIPPETS_DIR" "$NGINX_SITES_DIR" "$SYSTEMD_DIR" "$SBIN_DIR" "$TECH_SHELL_DIR" \
-    "${SNAP_DIR}/sites" "${SNAP_DIR}/snippets" "${SNAP_DIR}/systemd" "${SNAP_DIR}/sbin" "${SNAP_DIR}/shell"
+  run_priv mkdir -p "$NGINX_SNIPPETS_DIR" "$NGINX_SITES_DIR" "$SYSTEMD_DIR" "$SBIN_DIR" \
+    "${SNAP_DIR}/sites" "${SNAP_DIR}/snippets" "${SNAP_DIR}/systemd" "${SNAP_DIR}/sbin"
 
   for site_name in swiadek-dziejow.pl atlas.swiadek-dziejow.pl; do
     if [[ -f "${NGINX_SITES_DIR}/${site_name}" ]]; then
@@ -199,16 +198,13 @@ if [[ "$WITH_SYSTEM" -eq 1 ]]; then
     fi
   done
   for snip in "${NGINX_SNIPPETS_DIR}"/swiadek-*.conf; do
-    [[ -e "$snip" ]] && run_priv cp -a "$snip" "${SNAP_DIR}/snippets/"
+    [[ -f "$snip" ]] && run_priv cp -a "$snip" "${SNAP_DIR}/snippets/"
   done
-  for unit in "${SYSTEMD_DIR}"/swiadek-*; do
-    [[ -e "$unit" ]] && run_priv cp -a "$unit" "${SNAP_DIR}/systemd/"
+  for unit in "${SYSTEMD_DIR}"/swiadek-*.service "${SYSTEMD_DIR}"/swiadek-*.timer; do
+    [[ -f "$unit" ]] && run_priv cp -a "$unit" "${SNAP_DIR}/systemd/"
   done
   for ops_bin in "${SBIN_DIR}"/swiadek-*.sh; do
-    [[ -e "$ops_bin" ]] && run_priv cp -a "$ops_bin" "${SNAP_DIR}/sbin/"
-  done
-  for sh_asset in "${TECH_SHELL_DIR}"/*; do
-    [[ -e "$sh_asset" ]] && run_priv cp -a "$sh_asset" "${SNAP_DIR}/shell/"
+    [[ -f "$ops_bin" ]] && run_priv cp -a "$ops_bin" "${SNAP_DIR}/sbin/"
   done
 
   SYSTEM_BACKUP_STAMP="$STAMP"
@@ -216,36 +212,29 @@ if [[ "$WITH_SYSTEM" -eq 1 ]]; then
   if [[ "${DEPLOY_SKIP_USERADD:-0}" -eq 0 ]]; then
     for svc_user in swiadek-cms swiadek-milionerzy swiadek-trebusz; do
       if ! id -u "$svc_user" >/dev/null 2>&1; then
-        run_priv useradd --system --no-create-home --shell /usr/sbin/nologin "$svc_user"
+        run_priv useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$svc_user"
+      fi
+      if id -u admin >/dev/null 2>&1 && getent group "$svc_user" >/dev/null 2>&1; then
+        run_priv usermod -aG "$svc_user" admin
       fi
     done
     if [[ -d "$CMS_DATA_DIR" ]] && id -u swiadek-cms >/dev/null 2>&1; then
-      CMS_GROUP="swiadek-cms"
-      getent group admin >/dev/null 2>&1 && CMS_GROUP="admin"
-      run_priv chown -R "swiadek-cms:${CMS_GROUP}" "$CMS_DATA_DIR"
+      run_priv chown -R "swiadek-cms:swiadek-cms" "$CMS_DATA_DIR"
     fi
     if [[ -d /var/www/swiadek-milionerzy-1923/persistent-data ]] && id -u swiadek-milionerzy >/dev/null 2>&1; then
-      MIL_GROUP="swiadek-milionerzy"
-      getent group admin >/dev/null 2>&1 && MIL_GROUP="admin"
-      run_priv chown -R "swiadek-milionerzy:${MIL_GROUP}" /var/www/swiadek-milionerzy-1923/persistent-data
+      run_priv chown -R "swiadek-milionerzy:swiadek-milionerzy" /var/www/swiadek-milionerzy-1923/persistent-data
       run_priv find /var/www/swiadek-milionerzy-1923/persistent-data -type d -exec chmod 2770 {} +
       run_priv find /var/www/swiadek-milionerzy-1923/persistent-data -type f -exec chmod 0660 {} +
     fi
   fi
 
-  # Enforce setgid 2770 on CMS directories and 0660 on CMS JSON/checksum files so both
-  # dedicated swiadek-cms user and admin group (CLI backups, publishing, rollback) have full RW
-  # while world permissions remain 000.
+  # Enforce setgid 2770 on CMS directories and 0660 on CMS JSON/checksum files so dedicated
+  # swiadek-cms service user and admin (member of swiadek-cms supplementary group) have full RW,
+  # while services remain strictly isolated from each other and world permissions stay 000.
   if [[ -d "$CMS_DATA_DIR" ]]; then
     run_priv mkdir -p "$BACKUP_DIR"
     run_priv find "$CMS_DATA_DIR" -type d -exec chmod 2770 {} +
     run_priv find "$CMS_DATA_DIR" -type f -exec chmod 0660 {} +
-  fi
-
-  if [[ -d "${REPO_DIR}/deploy/historia-technologii-shell" ]]; then
-    for f in "${REPO_DIR}/deploy/historia-technologii-shell/"*; do
-      [[ -f "$f" ]] && run_priv install -m 0644 "$f" "${TECH_SHELL_DIR}/$(basename "$f")"
-    done
   fi
 
   for snip in "${REPO_DIR}/deploy/nginx/snippets/"swiadek-*.conf; do
@@ -254,7 +243,7 @@ if [[ "$WITH_SYSTEM" -eq 1 ]]; then
   run_priv install -m 0644 "${REPO_DIR}/deploy/nginx/swiadek-dziejow.pl.conf" "${NGINX_SITES_DIR}/swiadek-dziejow.pl"
   run_priv install -m 0644 "${REPO_DIR}/deploy/nginx/atlas.swiadek-dziejow.pl.conf" "${NGINX_SITES_DIR}/atlas.swiadek-dziejow.pl"
 
-  for unit in "${REPO_DIR}/deploy/systemd/"swiadek-*; do
+  for unit in "${REPO_DIR}/deploy/systemd/"swiadek-*.service "${REPO_DIR}/deploy/systemd/"swiadek-*.timer; do
     [[ -f "$unit" ]] && run_priv install -m 0644 "$unit" "${SYSTEMD_DIR}/$(basename "$unit")"
   done
 

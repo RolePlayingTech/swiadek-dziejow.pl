@@ -13,7 +13,13 @@ Environment=HOSTNAME=127.0.0.1
 Environment=NEXT_TELEMETRY_DISABLED=1
 Environment=PERSISTENT_DATA_DIR=/var/lib/swiadek-wielki-trebusz
 EnvironmentFile=/etc/swiadek-wielki-trebusz.env
+UMask=0007
 NoNewPrivileges=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+SystemCallArchitectures=native
+ProtectClock=true
 PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict

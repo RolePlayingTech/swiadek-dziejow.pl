@@ -5,7 +5,7 @@ After=network.target
 [Service]
 Type=simple
 User=swiadek-milionerzy
-Group=admin
+Group=swiadek-milionerzy
 WorkingDirectory=/var/www/swiadek-milionerzy-1923/.next/standalone
 Environment=NODE_ENV=production
 Environment=PORT=3006
@@ -15,6 +15,11 @@ Environment=LEDGER_DATA_DIR=/var/www/swiadek-milionerzy-1923/persistent-data
 EnvironmentFile=/etc/swiadek-milionerzy-1923.env
 UMask=0007
 NoNewPrivileges=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+SystemCallArchitectures=native
+ProtectClock=true
 PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict

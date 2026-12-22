@@ -9,6 +9,26 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
 
+const HARDENED_TEST_UNIT = `[Unit]
+Description=Sandbox CMS Service
+
+[Service]
+Type=simple
+User=swiadek-cms
+Group=swiadek-cms
+UMask=0007
+NoNewPrivileges=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+SystemCallArchitectures=native
+ProtectClock=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ExecStart=/usr/bin/true
+`;
+
 if (process.env.SWIADEK_IN_DEPLOY_PREFLIGHT === "1") {
   test("skip nested deploy self-test inside staging preflight", { skip: true }, () => {});
 } else {
@@ -23,7 +43,7 @@ if (process.env.SWIADEK_IN_DEPLOY_PREFLIGHT === "1") {
     const binDir = path.join(base, "bin");
 
     await fs.mkdir(cmsBackupDir, { recursive: true });
-    for (const sub of ["sites", "snippets", "nginx-backups", "systemd", "sbin", "shell", "logs"]) {
+    for (const sub of ["sites", "snippets", "nginx-backups", "systemd", "sbin", "logs"]) {
       await fs.mkdir(path.join(sysRoot, sub), { recursive: true });
     }
     await fs.mkdir(binDir, { recursive: true });
@@ -114,8 +134,9 @@ exit 0
     );
 
     const spec = {
-      version: "1.0.0",
+      version: "1.2.0",
       project: "swiadek-dziejow",
+      partystage_integration: { status: "HOLD" },
       required_docs: ["AGENTS.md"],
       required_scripts: [
         "scripts/backup-articles.mjs",
@@ -147,10 +168,7 @@ exit 0
     const validVhost = `server {\n    listen 443 ssl http2;\n    include /etc/nginx/snippets/swiadek-security-headers.conf;\n    location / { try_files $uri =404; }\n}\n`;
     await fs.writeFile(path.join(authorDir, "deploy/nginx/swiadek-dziejow.pl.conf"), validVhost);
     await fs.writeFile(path.join(authorDir, "deploy/nginx/atlas.swiadek-dziejow.pl.conf"), validVhost);
-    await fs.writeFile(
-      path.join(authorDir, "deploy/systemd/swiadek-dziejow-articles.service"),
-      "[Service]\nExecStart=/usr/bin/true\n",
-    );
+    await fs.writeFile(path.join(authorDir, "deploy/systemd/swiadek-dziejow-articles.service"), HARDENED_TEST_UNIT);
     await fs.writeFile(
       path.join(authorDir, "articles-cms/fixtures/articles.seed.json"),
       JSON.stringify([{ id: "1", slug: "seed", title: "Seed", status: "published" }], null, 2),
@@ -189,7 +207,6 @@ exit 0
       DEPLOY_NGINX_BACKUP_DIR: path.join(sysRoot, "nginx-backups"),
       DEPLOY_SYSTEMD_DIR: path.join(sysRoot, "systemd"),
       DEPLOY_SBIN_DIR: path.join(sysRoot, "sbin"),
-      DEPLOY_TECH_SHELL_DIR: path.join(sysRoot, "shell"),
     };
 
     return {
@@ -284,7 +301,7 @@ exit 0
     }
   });
 
-  test("deploy.sh automatically rolls back code, manifest, and Nginx on smoke-test or nginx -t failure without touching live articles.json", async () => {
+  test("deploy.sh automatically rolls back code, manifest, and Nginx on smoke-test failure without touching live articles.json", async () => {
     const sb = await createSandbox();
     try {
       // First perform a clean initial deploy so html/deploy-manifest.json exists
@@ -337,6 +354,36 @@ exit 0
     }
   });
 
+  test("deploy.sh + rollback.sh preserve systemd drop-in directories (swiadek-*.service.d/) during auto-rollback", async () => {
+    const sb = await createSandbox();
+    try {
+      // Pre-create a systemd drop-in directory that previously broke `rm -f swiadek-*` under `set -e`
+      const dropInDir = path.join(sb.sysRoot, "systemd", "swiadek-dziejow-articles.service.d");
+      const dropInFile = path.join(dropInDir, "override.conf");
+      await fs.mkdir(dropInDir, { recursive: true });
+      await fs.writeFile(dropInFile, "[Service]\nMemoryMax=384M\n");
+
+      assert.equal(runDeploy(sb.prodDir, sb.baseEnv, ["--with-system"]).status, 0);
+      const stableSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: sb.prodDir, encoding: "utf8" }).trim();
+
+      await fs.writeFile(path.join(sb.authorDir, "html/index.html"), "<!doctype html><html><body>dropin-fail</body></html>\n");
+      execFileSync("git", ["add", "html/index.html"], { cwd: sb.authorDir });
+      execFileSync("git", ["commit", "-m", "Release that fails smoke with drop-in present"], { cwd: sb.authorDir });
+      execFileSync("git", ["push", "origin", "main"], { cwd: sb.authorDir, stdio: "ignore" });
+
+      const res = runDeploy(sb.prodDir, { ...sb.baseEnv, MOCK_SMOKE_FAIL: "1" }, ["--with-system"]);
+      assert.notEqual(res.status, 0, "Expected deploy to fail on smoke failure");
+      assert.match(res.stderr, /Automatic rollback to .* succeeded/, `Rollback failed with drop-in present: ${res.stderr}`);
+
+      const afterSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: sb.prodDir, encoding: "utf8" }).trim();
+      assert.equal(afterSha, stableSha);
+      const dropInAfter = await fs.readFile(dropInFile, "utf8");
+      assert.equal(dropInAfter, "[Service]\nMemoryMax=384M\n", "Systemd drop-in override.conf must survive rollback intact");
+    } finally {
+      await sb.cleanup();
+    }
+  });
+
   test("deploy.sh automatically rolls back system & repo when nginx -t validation fails", async () => {
     const sb = await createSandbox();
     try {
@@ -360,6 +407,135 @@ exit 0
       assert.equal(afterSha, stableSha);
       const installedNginx = await fs.readFile(path.join(sb.sysRoot, "sites", "swiadek-dziejow.pl"), "utf8");
       assert.ok(!installedNginx.includes("INVALID_NGINX_DIRECTIVE"), "Broken Nginx config must be rolled back");
+    } finally {
+      await sb.cleanup();
+    }
+  });
+
+  test("backup-articles.mjs --verify and --restore require valid .sha256 sidecar and lock target cleanly", async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "swiadek-backup-cli-"));
+    try {
+      const src = path.join(tmp, "articles.json");
+      const backupDir = path.join(tmp, "backups");
+      const restoreTarget = path.join(tmp, "restored", "articles.json");
+      await fs.writeFile(src, JSON.stringify([{ id: "a1", slug: "test-slug", title: "Test" }], null, 2));
+
+      const backupRes = spawnSync(
+        process.execPath,
+        [path.join(REPO_ROOT, "scripts/backup-articles.mjs"), "--source", src, "--backup-dir", backupDir],
+        { encoding: "utf8" },
+      );
+      assert.equal(backupRes.status, 0, backupRes.stderr);
+      const created = JSON.parse(backupRes.stdout);
+
+      // Tamper / remove .sha256 sidecar -> --verify AND --restore must fail!
+      const sidecar = `${created.backupPath}.sha256`;
+      const savedSidecar = await fs.readFile(sidecar, "utf8");
+      await fs.unlink(sidecar);
+
+      const verifyMissing = spawnSync(
+        process.execPath,
+        [path.join(REPO_ROOT, "scripts/backup-articles.mjs"), "--verify", created.backupPath],
+        { encoding: "utf8" },
+      );
+      assert.notEqual(verifyMissing.status, 0, "--verify must fail when .sha256 sidecar is missing");
+      assert.match(verifyMissing.stderr, /Missing required SHA-256/);
+
+      const restoreMissing = spawnSync(
+        process.execPath,
+        [path.join(REPO_ROOT, "scripts/backup-articles.mjs"), "--restore", created.backupPath, "--target", restoreTarget],
+        { encoding: "utf8" },
+      );
+      assert.notEqual(restoreMissing.status, 0, "--restore must fail when .sha256 sidecar is missing");
+
+      // Bad checksum -> --restore must fail!
+      await fs.writeFile(sidecar, `${"0".repeat(64)}  ${path.basename(created.backupPath)}\n`);
+      const restoreMismatch = spawnSync(
+        process.execPath,
+        [path.join(REPO_ROOT, "scripts/backup-articles.mjs"), "--restore", created.backupPath, "--target", restoreTarget],
+        { encoding: "utf8" },
+      );
+      assert.notEqual(restoreMismatch.status, 0, "--restore must fail on SHA-256 mismatch");
+      assert.match(restoreMismatch.stderr, /SHA-256 mismatch/);
+
+      // Restore valid sidecar -> --verify and --restore succeed and leave no stale .lock
+      await fs.writeFile(sidecar, savedSidecar);
+      const restoreOk = spawnSync(
+        process.execPath,
+        [path.join(REPO_ROOT, "scripts/backup-articles.mjs"), "--restore", created.backupPath, "--target", restoreTarget],
+        { encoding: "utf8" },
+      );
+      assert.equal(restoreOk.status, 0, restoreOk.stderr);
+      const parsedRestore = JSON.parse(restoreOk.stdout);
+      assert.equal(parsedRestore.checksumVerified, true);
+      await assert.rejects(() => fs.access(`${restoreTarget}.lock`), { code: "ENOENT" });
+    } finally {
+      await fs.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("check-harness.mjs enforces Nginx proxy-hide/limit_req, regex quantifiers, Group!=admin, and PartyStage HOLD guard", async () => {
+    const sb = await createSandbox();
+    try {
+      // 1) Nginx regex quantifier `{2,4}` and `#` comments must parse cleanly while enforcing proxy-hide-sec & limit_req
+      const okWithQuantifier = `server {
+    listen 443 ssl http2;
+    include /etc/nginx/snippets/swiadek-security-headers.conf;
+    # location = /commented-out { add_header X-Fake 1; }
+    location ~ ^/api/v[0-9]{1,2}/test$ {
+        limit_req zone=test burst=5;
+        proxy_pass http://127.0.0.1:3004;
+        include /etc/nginx/snippets/swiadek-proxy-hide-sec.conf;
+    }
+}\n`;
+      await fs.writeFile(path.join(sb.authorDir, "deploy/nginx/swiadek-dziejow.pl.conf"), okWithQuantifier);
+      const passQuant = spawnSync(process.execPath, [path.join(sb.authorDir, "scripts/check-harness.mjs")], {
+        cwd: sb.authorDir,
+        encoding: "utf8",
+      });
+      assert.equal(passQuant.status, 0, `Expected pass on valid quantifier/comment nginx: ${passQuant.stderr}`);
+
+      // 2) Missing limit_req on /api/ location -> FAIL
+      await fs.writeFile(
+        path.join(sb.authorDir, "deploy/nginx/swiadek-dziejow.pl.conf"),
+        okWithQuantifier.replace("limit_req zone=test burst=5;", ""),
+      );
+      const failLimitReq = spawnSync(process.execPath, [path.join(sb.authorDir, "scripts/check-harness.mjs")], {
+        cwd: sb.authorDir,
+        encoding: "utf8",
+      });
+      assert.notEqual(failLimitReq.status, 0);
+      assert.match(failLimitReq.stderr, /missing limit_req/);
+
+      // Restore valid vhost
+      await fs.writeFile(path.join(sb.authorDir, "deploy/nginx/swiadek-dziejow.pl.conf"), okWithQuantifier);
+
+      // 3) Forbidden Group=admin in systemd unit -> FAIL
+      await fs.writeFile(
+        path.join(sb.authorDir, "deploy/systemd/swiadek-dziejow-articles.service"),
+        HARDENED_TEST_UNIT.replace("Group=swiadek-cms", "Group=admin"),
+      );
+      const failGroupAdmin = spawnSync(process.execPath, [path.join(sb.authorDir, "scripts/check-harness.mjs")], {
+        cwd: sb.authorDir,
+        encoding: "utf8",
+      });
+      assert.notEqual(failGroupAdmin.status, 0);
+      assert.match(failGroupAdmin.stderr, /Group=admin/);
+
+      // Restore valid unit
+      await fs.writeFile(path.join(sb.authorDir, "deploy/systemd/swiadek-dziejow-articles.service"), HARDENED_TEST_UNIT);
+
+      // 4) PartyStage HOLD violation in html/index.html -> FAIL
+      await fs.writeFile(
+        path.join(sb.authorDir, "html/index.html"),
+        '<!doctype html><html><body><a href="https://partystage.pl/">Play</a></body></html>\n',
+      );
+      const failHold = spawnSync(process.execPath, [path.join(sb.authorDir, "scripts/check-harness.mjs")], {
+        cwd: sb.authorDir,
+        encoding: "utf8",
+      });
+      assert.notEqual(failHold.status, 0);
+      assert.match(failHold.stderr, /PartyStage HOLD violation/);
     } finally {
       await sb.cleanup();
     }

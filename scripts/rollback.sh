@@ -23,7 +23,6 @@ NGINX_SNIPPETS_DIR="${DEPLOY_NGINX_SNIPPETS_DIR:-/etc/nginx/snippets}"
 NGINX_BACKUP_DIR="${DEPLOY_NGINX_BACKUP_DIR:-/var/backups/swiadek-nginx}"
 SYSTEMD_DIR="${DEPLOY_SYSTEMD_DIR:-/etc/systemd/system}"
 SBIN_DIR="${DEPLOY_SBIN_DIR:-/usr/local/sbin}"
-TECH_SHELL_DIR="${DEPLOY_TECH_SHELL_DIR:-/var/www/historia-technologii-shell}"
 
 TARGET_SHA=""
 RESTORE_ARTICLES=""
@@ -99,27 +98,30 @@ if [[ -n "$RESTORE_NGINX" ]]; then
       done
     fi
     if [[ -d "${SNAP_DIR}/snippets" ]]; then
-      run_priv rm -f "${NGINX_SNIPPETS_DIR}"/swiadek-*.conf
+      for existing_snip in "${NGINX_SNIPPETS_DIR}"/swiadek-*.conf; do
+        [[ -f "$existing_snip" || -L "$existing_snip" ]] && run_priv rm -f "$existing_snip"
+      done
       for f in "${SNAP_DIR}/snippets/"*; do
         [[ -f "$f" ]] && run_priv cp -a "$f" "${NGINX_SNIPPETS_DIR}/$(basename "$f")"
       done
     fi
     if [[ -d "${SNAP_DIR}/systemd" ]]; then
-      run_priv rm -f "${SYSTEMD_DIR}"/swiadek-*
-      for f in "${SNAP_DIR}/systemd/"*; do
+      # Narrow removal strictly to unit files so drop-in directories (swiadek-*.service.d/)
+      # never break rollback under `set -e` and remain intact.
+      for existing_unit in "${SYSTEMD_DIR}"/swiadek-*.service "${SYSTEMD_DIR}"/swiadek-*.timer; do
+        [[ -f "$existing_unit" || -L "$existing_unit" ]] && run_priv rm -f "$existing_unit"
+      done
+      for f in "${SNAP_DIR}/systemd/"swiadek-*.service "${SNAP_DIR}/systemd/"swiadek-*.timer; do
         [[ -f "$f" ]] && run_priv cp -a "$f" "${SYSTEMD_DIR}/$(basename "$f")"
       done
       run_priv "$SYSTEMCTL_CMD" daemon-reload
     fi
     if [[ -d "${SNAP_DIR}/sbin" ]]; then
-      run_priv rm -f "${SBIN_DIR}"/swiadek-*.sh
+      for existing_bin in "${SBIN_DIR}"/swiadek-*.sh; do
+        [[ -f "$existing_bin" || -L "$existing_bin" ]] && run_priv rm -f "$existing_bin"
+      done
       for f in "${SNAP_DIR}/sbin/"*; do
         [[ -f "$f" ]] && run_priv cp -a "$f" "${SBIN_DIR}/$(basename "$f")"
-      done
-    fi
-    if [[ -d "${SNAP_DIR}/shell" ]]; then
-      for f in "${SNAP_DIR}/shell/"*; do
-        [[ -f "$f" ]] && run_priv cp -a "$f" "${TECH_SHELL_DIR}/$(basename "$f")"
       done
     fi
   else

@@ -2,7 +2,7 @@
 # Non-destructive Disaster Recovery (DR) restore drill for Świadek Dziejów.
 # Pulls the latest encrypted snapshot from the offsite Git repository (or specified path),
 # verifies SHA-256 integrity, decrypts via /etc/swiadek-backup.key inside an isolated
-# clean-room directory (/tmp/swiadek-restore-drill), boots a temporary articles-cms
+# clean-room temporary directory (mktemp -d), boots a temporary articles-cms
 # instance against restored data, validates HTTP 200 + article count parity, and reports
 # exact measured RTO and RPO without touching production state.
 
@@ -11,7 +11,7 @@ umask 0077
 
 OFFSITE_REPO_URL="${OFFSITE_REPO_URL:-https://github.com/RolePlayingTech/swiadek-dziejow-backups.git}"
 BACKUP_KEY_FILE="${BACKUP_KEY_FILE:-/etc/swiadek-backup.key}"
-DRILL_ROOT="${DRILL_ROOT:-/tmp/swiadek-restore-drill}"
+DRILL_ROOT="${DRILL_ROOT:-}"
 CMS_ENTRY="${CMS_ENTRY:-/var/www/swiadek-dziejow.pl/articles-cms/server.js}"
 REPORT_OUT=""
 
@@ -29,8 +29,17 @@ done
 START_MS="$(date -u +%s%3N)"
 NOW_EPOCH="$(date -u +%s)"
 
-rm -rf "$DRILL_ROOT"
-mkdir -p "$DRILL_ROOT"
+AUTO_TEMP=0
+if [[ -z "$DRILL_ROOT" ]]; then
+  DRILL_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/swiadek-restore-drill.XXXXXX")"
+  AUTO_TEMP=1
+else
+  if [[ "$DRILL_ROOT" == "/" || "$DRILL_ROOT" == "/tmp" || "$DRILL_ROOT" == "/var/tmp" ]]; then
+    echo "[restore-drill] ERROR: Refusing unsafe --work-dir: ${DRILL_ROOT}" >&2
+    exit 2
+  fi
+  mkdir -p "$DRILL_ROOT"
+fi
 chmod 0700 "$DRILL_ROOT"
 
 CMS_PID=""
@@ -39,24 +48,42 @@ cleanup() {
     kill -TERM "$CMS_PID" 2>/dev/null || true
     wait "$CMS_PID" 2>/dev/null || true
   fi
-  rm -rf "${DRILL_ROOT}/extracted" "${DRILL_ROOT}/offsite-clone"
+  if [[ "$AUTO_TEMP" -eq 1 ]]; then
+    rm -rf "$DRILL_ROOT"
+  else
+    rm -rf "${DRILL_ROOT}/extracted" "${DRILL_ROOT}/offsite-clone"
+  fi
 }
 trap cleanup EXIT
 
 export GH_CONFIG_DIR="${GH_CONFIG_DIR:-/home/admin/.config/gh}"
-git clone --depth 1 "$OFFSITE_REPO_URL" "${DRILL_ROOT}/offsite-clone" >/dev/null 2>&1
+CLONE_DIR="${DRILL_ROOT}/offsite-clone"
+rm -rf "$CLONE_DIR" "${DRILL_ROOT}/extracted"
+git clone --depth 1 "$OFFSITE_REPO_URL" "$CLONE_DIR" >/dev/null 2>&1
 
-META_JSON="${DRILL_ROOT}/offsite-clone/latest-offsite.json"
+META_JSON="${CLONE_DIR}/latest-offsite.json"
 if [[ ! -f "$META_JSON" ]]; then
   echo "[restore-drill] ERROR: latest-offsite.json missing in offsite repository!" >&2
   exit 1
 fi
 
-ENC_REL="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); process.stdout.write(m.encrypted_archive);' "$META_JSON")"
-SNAP_EPOCH="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); process.stdout.write(String(m.epoch));' "$META_JSON")"
-EXPECTED_ARTICLES="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); process.stdout.write(String(m.articles_count));' "$META_JSON")"
+ENC_REL="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); process.stdout.write(String(m.encrypted_archive||""));' "$META_JSON")"
+SNAP_EPOCH="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); process.stdout.write(String(m.epoch||0));' "$META_JSON")"
+EXPECTED_ARTICLES="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); process.stdout.write(String(m.articles_count||0));' "$META_JSON")"
 
-ENC_PATH="${DRILL_ROOT}/offsite-clone/${ENC_REL}"
+# Strictly validate ENC_REL against path traversal, absolute paths, and shell metacharacters
+if [[ -z "$ENC_REL" || "$ENC_REL" == /* || "$ENC_REL" == *".."* || ! "$ENC_REL" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+  echo "[restore-drill] ERROR: Unsafe encrypted_archive path in latest-offsite.json: ${ENC_REL}" >&2
+  exit 1
+fi
+
+CLONE_REAL="$(realpath "$CLONE_DIR")"
+ENC_PATH="$(realpath -m "${CLONE_REAL}/${ENC_REL}")"
+if [[ "$ENC_PATH" != "${CLONE_REAL}/"* || ! -f "$ENC_PATH" ]]; then
+  echo "[restore-drill] ERROR: Resolved archive path escapes clone root or does not exist: ${ENC_REL}" >&2
+  exit 1
+fi
+
 ENC_DIR="$(dirname "$ENC_PATH")"
 ENC_BASE="$(basename "$ENC_PATH")"
 
@@ -65,7 +92,7 @@ ENC_BASE="$(basename "$ENC_PATH")"
 mkdir -p "${DRILL_ROOT}/extracted"
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 210000 \
   -pass "file:${BACKUP_KEY_FILE}" \
-  -in "$ENC_PATH" | tar -xzf - -C "${DRILL_ROOT}/extracted"
+  -in "$ENC_PATH" | tar --no-same-owner -xzf - -C "${DRILL_ROOT}/extracted"
 
 (cd "${DRILL_ROOT}/extracted" && sha256sum -c SHA256SUMS >/dev/null)
 

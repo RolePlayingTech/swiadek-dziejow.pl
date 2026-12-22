@@ -1,10 +1,11 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "project": "swiadek-dziejow",
   "primary_repo": "RolePlayingTech/swiadek-dziejow.pl",
   "required_docs": [
     "AGENTS.md",
     "docs/agent/audit-2026-12-01.md",
+    "docs/agent/audit-2026-12-22.md",
     "docs/agent/decisions.md",
     "docs/agent/handoff.md",
     "docs/agent/deployment.md",
@@ -12,7 +13,9 @@
     "docs/agent/testing.md",
     "docs/agent/hosting-benchmark.md",
     "docs/agent/analytics-mumro.md",
-    "docs/agent/raport-koncowy-2026-12-01.md"
+    "docs/agent/raport-koncowy-2026-12-01.md",
+    "docs/agent/rfc-partystage-integration.md",
+    "docs/agent/historical-taxonomy.schema.json"
   ],
   "required_scripts": [
     "scripts/backup-articles.mjs",
@@ -40,13 +43,19 @@
     "deploy/systemd/swiadek-healthcheck.timer",
     "articles-cms/fixtures/articles.seed.json"
   ],
+  "partystage_integration": {
+    "status": "HOLD",
+    "target_domain": "partystage.pl",
+    "rfc": "docs/agent/rfc-partystage-integration.md",
+    "taxonomy_schema": "docs/agent/historical-taxonomy.schema.json"
+  },
   "repositories": [
     {
       "name": "swiadek-dziejow.pl",
       "repo": "RolePlayingTech/swiadek-dziejow.pl",
       "visibility": "public",
       "server_path": "/var/www/swiadek-dziejow.pl",
-      "runtime": "Nginx static html/ + Node.js articles-cms on 127.0.0.1:3004",
+      "runtime": "Nginx static html/ + Node.js articles-cms on 127.0.0.1:3004 (Node 20 LTS)",
       "persistent_data": "/var/lib/swiadek-dziejow-articles/articles.json"
     },
     {
@@ -68,7 +77,7 @@
       "repo": "RolePlayingTech/swiadek-dziejow-historia-technologii",
       "visibility": "public",
       "server_path": "/var/www/swiadek-dziejow.pl/html/historia-technologii",
-      "runtime": "Static export served by Nginx (replaces legacy standalone :3003)"
+      "runtime": "Astro 5 SSG static export served directly by Nginx"
     },
     {
       "name": "swiadek-dziejow-milionerzy-1923",
@@ -91,7 +100,14 @@
       "repo": "RolePlayingTech/swiadek-dziejow-backups",
       "visibility": "private",
       "server_path": "/var/lib/swiadek-offsite-backups",
-      "runtime": "AES-256-CBC PBKDF2 encrypted 3-2-1 offsite disaster recovery snapshots"
+      "runtime": "AES-256-CBC PBKDF2 (210000 iter) encrypted 3-2-1 offsite disaster recovery snapshots"
+    },
+    {
+      "name": "swiadek-production-kit",
+      "repo": "RolePlayingTech/swiadek-production-kit",
+      "visibility": "public",
+      "server_path": "off-server (documentary toolkit)",
+      "runtime": "Python/Node documentary production toolkit (CI + secret guard)"
     }
   ],
   "commands": {
