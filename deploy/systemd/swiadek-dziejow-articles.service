@@ -7,6 +7,7 @@ Type=simple
 User=swiadek-cms
 Group=swiadek-cms
 WorkingDirectory=/var/www/swiadek-dziejow.pl/articles-cms
+Environment=NODE_ENV=production
 Environment=ARTICLES_DATA_DIR=/var/lib/swiadek-dziejow-articles
 EnvironmentFile=/etc/swiadek-dziejow-articles.env
 ExecStart=/usr/bin/node /var/www/swiadek-dziejow.pl/articles-cms/server.js

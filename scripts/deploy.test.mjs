@@ -495,7 +495,24 @@ exit 0
       });
       assert.equal(passQuant.status, 0, `Expected pass on valid quantifier/comment nginx: ${passQuant.stderr}`);
 
-      // 2) Missing limit_req on /api/ location -> FAIL
+      // 2) Regex quantifier `{1,2}` INSIDE location body must not truncate body before add_header check
+      const failBodyQuantifier = `server {
+    listen 443 ssl http2;
+    include /etc/nginx/snippets/swiadek-security-headers.conf;
+    location /test {
+        if ($uri ~ ^/v[0-9]{1,2}/foo) { return 403; }
+        add_header X-Test 1 always;
+    }
+}\n`;
+      await fs.writeFile(path.join(sb.authorDir, "deploy/nginx/swiadek-dziejow.pl.conf"), failBodyQuantifier);
+      const resBodyQuant = spawnSync(process.execPath, [path.join(sb.authorDir, "scripts/check-harness.mjs")], {
+        cwd: sb.authorDir,
+        encoding: "utf8",
+      });
+      assert.notEqual(resBodyQuant.status, 0, "Expected add_header after {1,2} regex quantifier in body to be detected");
+      assert.match(resBodyQuant.stderr, /without including swiadek-security-headers\.conf/);
+
+      // 3) Missing limit_req on /api/ location -> FAIL
       await fs.writeFile(
         path.join(sb.authorDir, "deploy/nginx/swiadek-dziejow.pl.conf"),
         okWithQuantifier.replace("limit_req zone=test burst=5;", ""),

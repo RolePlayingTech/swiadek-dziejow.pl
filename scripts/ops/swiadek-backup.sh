@@ -141,15 +141,17 @@ EOF
     done
 
     PUSH_LOG="${STAGE}/offsite-push.log"
+    : >"$PUSH_LOG"
     if (
-      cd "$OFFSITE_GIT_DIR"
-      export GH_CONFIG_DIR="${GH_CONFIG_DIR:-/home/admin/.config/gh}"
-      git add -A
-      if ! git diff --cached --quiet; then
+      cd "$OFFSITE_GIT_DIR" &&
+      export GH_CONFIG_DIR="${GH_CONFIG_DIR:-/home/admin/.config/gh}" &&
+      git add -A >>"$PUSH_LOG" 2>&1 &&
+      {
+        git diff --cached --quiet ||
         git -c user.name="swiadek-backup" -c user.email="backup@swiadek-dziejow.pl" \
-          commit -m "Encrypted daily snapshot ${TS} (articles=${ARTICLES_COUNT})" >"$PUSH_LOG" 2>&1
-        git push origin HEAD:main >>"$PUSH_LOG" 2>&1
-      fi
+          commit -m "Encrypted daily snapshot ${TS} (articles=${ARTICLES_COUNT})" >>"$PUSH_LOG" 2>&1
+      } &&
+      git push origin HEAD:main >>"$PUSH_LOG" 2>&1
     ); then
       OFFSITE_OK="true"
     else

@@ -45,7 +45,7 @@ probe() {
 check_tls_days() {
   local domain="$1"
   local enddate
-  enddate="$(openssl s_client -servername "$domain" -connect 127.0.0.1:443 </dev/null 2>/dev/null \
+  enddate="$(timeout 8 openssl s_client -servername "$domain" -connect 127.0.0.1:443 </dev/null 2>/dev/null \
     | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2- || true)"
   if [[ -z "$enddate" ]]; then
     echo "-1"
@@ -102,8 +102,12 @@ for domain in "${TLS_DOMAINS[@]}"; do
   fi
 done
 
-# Systemd failed units check for swiadek-*.service
-failed_units="$(systemctl list-units 'swiadek-*.service' --state=failed --no-legend --no-pager 2>/dev/null | awk '{print $1}' | paste -sd ',' - || true)"
+# Systemd failed units check for swiadek-*.service (--plain avoids leading bullet glyph in col 1;
+# exclude swiadek-healthcheck.service itself so it cannot latch onto its own prior failed run)
+failed_units="$(systemctl list-units 'swiadek-*.service' --state=failed --plain --no-legend --no-pager 2>/dev/null \
+  | awk '{print $1}' \
+  | grep -v '^swiadek-healthcheck\.service$' \
+  | paste -sd ',' - || true)"
 if [[ -n "$failed_units" ]]; then
   summary_parts+=("WARN_FAILED_UNITS:${failed_units}")
   overall_rc=1

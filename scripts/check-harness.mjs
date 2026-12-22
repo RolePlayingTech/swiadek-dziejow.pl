@@ -116,7 +116,7 @@ export function extractLocationBlocks(conf) {
   let inDouble = false;
   let escaped = false;
 
-  const isRegexQuantifierAt = (str, idx) => /^\{\d+(?:,\d*)?\}/.test(str.slice(idx));
+  const matchRegexQuantifierAt = (str, idx) => str.slice(idx).match(/^\{\d+(?:,\d*)?\}/);
 
   while (i < clean.length) {
     const ch = clean[i];
@@ -175,7 +175,12 @@ export function extractLocationBlocks(conf) {
             j += 1;
             continue;
           }
-          if (!hSingle && !hDouble && c === "{" && !isRegexQuantifierAt(clean, j)) {
+          if (!hSingle && !hDouble && c === "{") {
+            const qm = matchRegexQuantifierAt(clean, j);
+            if (qm) {
+              j += qm[0].length;
+              continue;
+            }
             openBrace = j;
             break;
           }
@@ -211,8 +216,14 @@ export function extractLocationBlocks(conf) {
             continue;
           }
           if (!bSingle && !bDouble) {
-            if (c === "{" && !isRegexQuantifierAt(clean, k)) depth += 1;
-            else if (c === "}") {
+            if (c === "{") {
+              const qm = matchRegexQuantifierAt(clean, k);
+              if (qm) {
+                k += qm[0].length;
+                continue;
+              }
+              depth += 1;
+            } else if (c === "}") {
               depth -= 1;
               if (depth === 0) break;
             }
