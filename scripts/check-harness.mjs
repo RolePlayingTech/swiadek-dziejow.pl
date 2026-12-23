@@ -16,6 +16,7 @@ const SECRET_PATTERNS = [
   { name: "Google Cloud / Gemini API key (AIza)", regex: /\bAIza[0-9A-Za-z_-]{35}\b/ },
   { name: "Google Cloud / Vertex AI Express API key (AQ.)", regex: /\bAQ\.[0-9A-Za-z._-]{25,}\b/ },
   { name: "Google OAuth client secret (GOCSPX-)", regex: /\bGOCSPX-[0-9A-Za-z_-]{20,}\b/ },
+  { name: "Google OAuth refresh token (1//)", regex: /\b1\/\/[0-9A-Za-z_-]{40,}\b/ },
   { name: "Facebook/Meta access token (EAA)", regex: /\bEAA[0-9A-Za-z]{25,}\b/ },
   { name: "Instagram access token (IGQV/IGAA)", regex: /\b(?:IGQV|IGAA)[0-9A-Za-z_-]{25,}\b/ },
   { name: "GitHub personal access token", regex: /\b(?:ghp_[A-Za-z0-9]{36}|gho_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{50,})\b/ },
@@ -30,6 +31,18 @@ const SECRET_PATTERNS = [
 ];
 
 const FORBIDDEN_ENV_FILE_RE = /(?:^|\/)\.env(?:\.(?!example$|sample$|template$).+)?$/i;
+
+const FORBIDDEN_LEGACY_TRACKED_PATTERNS = [
+  { label: "legacy tracked CMS database snapshot", regex: /^articles-cms\/data\/articles\.json$/ },
+  { label: "retired historia-technologii-shell directory", regex: /^deploy\/historia-technologii-shell\// },
+];
+
+const REQUIRED_STATIC_CSP_DIRECTIVES = [
+  "object-src 'none'",
+  "frame-ancestors 'self'",
+  "base-uri 'self'",
+  "form-action 'self'",
+];
 
 const FORBIDDEN_DOC_STRINGS = [
   { label: "non-existent /api/mumro/metrics/event endpoint", regex: /\/api\/mumro\/metrics\/event\b/ },
@@ -243,6 +256,194 @@ export function extractLocationBlocks(conf) {
   return blocks;
 }
 
+export function extractIfBlocks(body) {
+  const blocks = [];
+  const matchRegexQuantifierAt = (str, idx) => str.slice(idx).match(/^\{\d+(?:,\d*)?\}/);
+  let i = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+
+  while (i < body.length) {
+    const ch = body[i];
+    if (escaped) {
+      escaped = false;
+      i += 1;
+      continue;
+    }
+    if ((inSingle || inDouble) && ch === "\\") {
+      escaped = true;
+      i += 1;
+      continue;
+    }
+    if (!inDouble && ch === "'") {
+      inSingle = !inSingle;
+      i += 1;
+      continue;
+    }
+    if (!inSingle && ch === '"') {
+      inDouble = !inDouble;
+      i += 1;
+      continue;
+    }
+    if (!inSingle && !inDouble) {
+      const prev = i === 0 ? "\n" : body[i - 1];
+      if (/[\s;{}]/.test(prev) && body.slice(i, i + 2) === "if" && /[\s(]/.test(body[i + 2] || "")) {
+        let j = i + 2;
+        while (j < body.length && /\s/.test(body[j])) j += 1;
+        if (body[j] !== "(") {
+          i += 2;
+          continue;
+        }
+        let parenDepth = 0;
+        let pSingle = false;
+        let pDouble = false;
+        let pEsc = false;
+        while (j < body.length) {
+          const c = body[j];
+          if (pEsc) {
+            pEsc = false;
+            j += 1;
+            continue;
+          }
+          if ((pSingle || pDouble) && c === "\\") {
+            pEsc = true;
+            j += 1;
+            continue;
+          }
+          if (!pDouble && c === "'") pSingle = !pSingle;
+          else if (!pSingle && c === '"') pDouble = !pDouble;
+          else if (!pSingle && !pDouble) {
+            if (c === "(") parenDepth += 1;
+            else if (c === ")") {
+              parenDepth -= 1;
+              if (parenDepth === 0) {
+                j += 1;
+                break;
+              }
+            }
+          }
+          j += 1;
+        }
+        while (j < body.length && /\s/.test(body[j])) j += 1;
+        if (body[j] !== "{") {
+          i = j;
+          continue;
+        }
+        const openBrace = j;
+        let depth = 1;
+        let k = openBrace + 1;
+        let bSingle = false;
+        let bDouble = false;
+        let bEsc = false;
+        while (k < body.length && depth > 0) {
+          const c = body[k];
+          if (bEsc) {
+            bEsc = false;
+            k += 1;
+            continue;
+          }
+          if ((bSingle || bDouble) && c === "\\") {
+            bEsc = true;
+            k += 1;
+            continue;
+          }
+          if (!bDouble && c === "'") bSingle = !bSingle;
+          else if (!bSingle && c === '"') bDouble = !bDouble;
+          else if (!bSingle && !bDouble) {
+            if (c === "{") {
+              const qm = matchRegexQuantifierAt(body, k);
+              if (qm) {
+                k += qm[0].length;
+                continue;
+              }
+              depth += 1;
+            } else if (c === "}") {
+              depth -= 1;
+              if (depth === 0) break;
+            }
+          }
+          k += 1;
+        }
+        blocks.push(body.slice(openBrace + 1, k));
+        i = k + 1;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  return blocks;
+}
+
+export function parseRobotsTxtGroups(robotsTxt) {
+  const groups = [];
+  let currentAgents = [];
+  let currentRules = [];
+  let seenRule = false;
+  for (const rawLine of robotsTxt.split(/\r?\n/)) {
+    const line = rawLine.replace(/#.*$/, "").trim();
+    if (!line) {
+      if (currentAgents.length > 0) {
+        groups.push({ agents: currentAgents, rules: currentRules });
+        currentAgents = [];
+        currentRules = [];
+        seenRule = false;
+      }
+      continue;
+    }
+    const colonIdx = line.indexOf(":");
+    if (colonIdx === -1) continue;
+    const key = line.slice(0, colonIdx).trim().toLowerCase();
+    const val = line.slice(colonIdx + 1).trim();
+    if (key === "user-agent") {
+      if (seenRule && currentAgents.length > 0) {
+        groups.push({ agents: currentAgents, rules: currentRules });
+        currentAgents = [];
+        currentRules = [];
+        seenRule = false;
+      }
+      currentAgents.push(val);
+    } else if (key === "allow" || key === "disallow") {
+      seenRule = true;
+      currentRules.push({ type: key, path: val });
+    }
+  }
+  if (currentAgents.length > 0) {
+    groups.push({ agents: currentAgents, rules: currentRules });
+  }
+  return groups;
+}
+
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function parseHtmlTagAttrs(tagStr) {
+  const attrs = Object.create(null);
+  for (const m of tagStr.matchAll(/\b([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+    attrs[m[1].toLowerCase()] = m[2] ?? m[3] ?? "";
+  }
+  return attrs;
+}
+
+function findHtmlTags(html, tagName) {
+  const re = new RegExp(`<${tagName}\\b[^>]*>`, "gi");
+  return [...html.matchAll(re)].map((m) => parseHtmlTagAttrs(m[0]));
+}
+
+function collectJsonLdNodes(parsed, out = []) {
+  if (!parsed || typeof parsed !== "object") return out;
+  if (Array.isArray(parsed)) {
+    for (const item of parsed) collectJsonLdNodes(item, out);
+    return out;
+  }
+  out.push(parsed);
+  if (Array.isArray(parsed["@graph"])) {
+    collectJsonLdNodes(parsed["@graph"], out);
+  }
+  return out;
+}
+
 export function parseGoalSetFromServer(serverSrc) {
   const m = serverSrc.match(/const\s+ALLOWED_ANALYTICS_GOALS\s*=\s*new\s+Set\(\s*\[([\s\S]*?)\]\s*,?\s*\)/);
   if (!m) return null;
@@ -281,7 +482,13 @@ async function main() {
     await assertExists(configPath);
   }
 
-  // 1. Nginx invariants (security headers, HTTP/2, proxy-hide-sec, API rate limiting)
+  const partyStageStatus = spec.partystage_integration?.status || "HOLD";
+  const seoGeo = spec.seo_geo || null;
+  const canonicalOrigin = (seoGeo?.canonical_origin || "https://swiadek-dziejow.pl").replace(/\/+$/, "");
+
+  // 1. Nginx invariants (security headers, HTTP/2, proxy-hide-sec, API rate limiting, HTTP-only upstream hygiene, if-block headers)
+  let mainNginxBlocks = [];
+  let mainNginxClean = "";
   for (const nginxRel of ["deploy/nginx/swiadek-dziejow.pl.conf", "deploy/nginx/atlas.swiadek-dziejow.pl.conf"]) {
     const conf = await fs.readFile(path.join(ROOT, nginxRel), "utf8");
     const cleanConf = stripNginxComments(conf);
@@ -292,16 +499,108 @@ async function main() {
       throw new Error(`${nginxRel} does not explicitly enable HTTP/2 on port 443`);
     }
     const locationBlocks = extractLocationBlocks(conf);
+    if (nginxRel === "deploy/nginx/swiadek-dziejow.pl.conf") {
+      mainNginxBlocks = locationBlocks;
+      mainNginxClean = cleanConf;
+    }
     for (const { header, body } of locationBlocks) {
       const setsHeaders = /\badd_header\b/.test(body) || body.includes("swiadek-static-csp.conf");
       if (setsHeaders && !body.includes("swiadek-security-headers.conf")) {
         throw new Error(`${nginxRel} location "${header}" sets headers without including swiadek-security-headers.conf!`);
       }
-      if (/\bproxy_pass\b/.test(body) && !body.includes("swiadek-proxy-hide-sec.conf")) {
-        throw new Error(`${nginxRel} location "${header}" uses proxy_pass without including swiadek-proxy-hide-sec.conf!`);
+      for (const ifBody of extractIfBlocks(body)) {
+        if (/\badd_header\b/.test(ifBody) && !ifBody.includes("swiadek-security-headers.conf")) {
+          throw new Error(
+            `${nginxRel} location "${header}" uses add_header inside an if (...) block without including swiadek-security-headers.conf!`,
+          );
+        }
+      }
+      if (/\bproxy_pass\b/.test(body)) {
+        if (!body.includes("swiadek-proxy-hide-sec.conf")) {
+          throw new Error(`${nginxRel} location "${header}" uses proxy_pass without including swiadek-proxy-hide-sec.conf!`);
+        }
+        if (/proxy_pass\s+http:\/\/127\.0\.0\.1:(?:3004|3006|3007)\b/.test(body)) {
+          if (!/\bproxy_http_version\s+1\.1\s*;/.test(body)) {
+            throw new Error(`${nginxRel} location "${header}" proxies to Node upstream without proxy_http_version 1.1;`);
+          }
+          if (
+            /\bproxy_set_header\s+Upgrade\b/i.test(body) ||
+            /\bproxy_set_header\s+Connection\s+["']?upgrade["']?\s*;/i.test(body)
+          ) {
+            throw new Error(
+              `${nginxRel} location "${header}" must not pass Upgrade/Connection 'upgrade' to HTTP-only Node upstream`,
+            );
+          }
+        }
       }
       if (/\/api\//.test(header) && !/\blimit_req\b/.test(body)) {
         throw new Error(`${nginxRel} API location "${header}" is missing limit_req rate limiting!`);
+      }
+    }
+  }
+
+  // 1b. Static CSP snippet directives & HOLD guard
+  if (await fileExists("deploy/nginx/snippets/swiadek-static-csp.conf")) {
+    const cspConf = await fs.readFile(path.join(ROOT, "deploy/nginx/snippets/swiadek-static-csp.conf"), "utf8");
+    for (const directive of REQUIRED_STATIC_CSP_DIRECTIVES) {
+      if (!cspConf.includes(directive)) {
+        throw new Error(`deploy/nginx/snippets/swiadek-static-csp.conf is missing required CSP directive: ${directive}`);
+      }
+    }
+    if (partyStageStatus === "HOLD" && /\bpartystage\.(?:pl|fun)\b/i.test(cspConf)) {
+      throw new Error(
+        'PartyStage HOLD violation: "deploy/nginx/snippets/swiadek-static-csp.conf" references partystage.pl/.fun while status is HOLD',
+      );
+    }
+  }
+
+  // 1c. Nginx GEO/discovery routing, text/markdown gzip, and Nginx <-> dev-server.js <-> CMS parity
+  if (seoGeo) {
+    const gzipMatch = mainNginxClean.match(/\bgzip_types\b([^;]+);/);
+    if (!gzipMatch || !/\btext\/markdown\b/.test(gzipMatch[1])) {
+      throw new Error("deploy/nginx/swiadek-dziejow.pl.conf must include text/markdown in gzip_types");
+    }
+
+    for (const staticDiscoveryRoute of ["/robots.txt", "/sitemap-pages.xml"]) {
+      const locRe = new RegExp(`^location\\s+=\\s+${escapeRegex(staticDiscoveryRoute)}$`);
+      const block = mainNginxBlocks.find((b) => locRe.test(b.header));
+      if (!block) {
+        throw new Error(`deploy/nginx/swiadek-dziejow.pl.conf is missing dedicated "location = ${staticDiscoveryRoute}" block`);
+      }
+      if (!block.body.includes("swiadek-security-headers.conf")) {
+        throw new Error(`deploy/nginx/swiadek-dziejow.pl.conf location = ${staticDiscoveryRoute} must include swiadek-security-headers.conf`);
+      }
+      if (!/\bCache-Control\b/i.test(block.body)) {
+        throw new Error(`deploy/nginx/swiadek-dziejow.pl.conf location = ${staticDiscoveryRoute} must set explicit Cache-Control`);
+      }
+    }
+
+    const discoveryRoutes = seoGeo.required_cms_discovery_routes || [];
+    const devSrc = (await fileExists("dev-server.js"))
+      ? await fs.readFile(path.join(ROOT, "dev-server.js"), "utf8")
+      : "";
+    const cmsSrcForParity = (await fileExists("articles-cms/server.js"))
+      ? await fs.readFile(path.join(ROOT, "articles-cms/server.js"), "utf8")
+      : "";
+
+    for (const route of discoveryRoutes) {
+      const locRe = new RegExp(`^location\\s+=\\s+${escapeRegex(route)}$`);
+      const block = mainNginxBlocks.find((b) => locRe.test(b.header));
+      if (!block || !/proxy_pass\s+http:\/\/127\.0\.0\.1:3004\b/.test(block.body)) {
+        throw new Error(
+          `deploy/nginx/swiadek-dziejow.pl.conf must proxy "location = ${route}" to http://127.0.0.1:3004`,
+        );
+      }
+      if (!block.body.includes("swiadek-security-headers.conf")) {
+        throw new Error(`deploy/nginx/swiadek-dziejow.pl.conf location = ${route} must include swiadek-security-headers.conf`);
+      }
+      const routeLiteralRe = new RegExp(`["']${escapeRegex(route)}["']`);
+      if (!devSrc || !devSrc.includes("proxyToCms") || !routeLiteralRe.test(devSrc)) {
+        throw new Error(`dev-server.js must proxy CMS discovery route "${route}" via proxyToCms (Nginx parity)`);
+      }
+      const cmsHandlerRe = new RegExp(`(?:===|case|[\\[(,\\s])["']${escapeRegex(route)}["']`);
+      if (!cmsSrcForParity || !cmsHandlerRe.test(cmsSrcForParity)) {
+        throw new Error(`articles-cms/server.js must handle CMS discovery route "${route}" (Nginx parity)`);
       }
     }
   }
@@ -313,6 +612,11 @@ async function main() {
   for (const rel of allTracked) {
     if (FORBIDDEN_ENV_FILE_RE.test(rel)) {
       throw new Error(`Tracked environment file is forbidden in Git: ${rel}`);
+    }
+    for (const { label, regex } of FORBIDDEN_LEGACY_TRACKED_PATTERNS) {
+      if (regex.test(rel)) {
+        throw new Error(`Forbidden legacy file tracked in Git (${label}): ${rel}`);
+      }
     }
   }
 
@@ -372,16 +676,17 @@ async function main() {
     }
   }
 
-  // 6. PartyStage HOLD guard: forbid promotional links in live portal HTML/JS/CMS/fixtures while HOLD is active
-  const partyStageStatus = spec.partystage_integration?.status || "HOLD";
+  // 6. PartyStage HOLD guard: forbid promotional links in live portal HTML/JS/CMS/fixtures/GEO while HOLD is active
   if (partyStageStatus === "HOLD") {
     const portalSurfaceFiles = allTracked.filter(
       (f) =>
         /^html\/[^/]+\.html$/.test(f) ||
         /^html\/assets\/[^/]+\.js$/.test(f) ||
+        /^html\/llms[^/]*\.txt$/.test(f) ||
         /^html\/historia-polski\/.*\.html$/.test(f) ||
         /^html\/historia-technologii\/.*\.html$/.test(f) ||
         f === "articles-cms/server.js" ||
+        f === "articles-cms/llms-catalog.js" ||
         /^articles-cms\/fixtures\/[^/]+\.json$/.test(f),
     );
     for (const rel of portalSurfaceFiles) {
@@ -394,7 +699,7 @@ async function main() {
     }
   }
 
-  // 7. Analytics goal taxonomy parity between articles-cms/server.js and html/assets/sd-analytics.js
+  // 7. Analytics goal taxonomy parity, goal budget & GPC privacy guard
   if ((await fileExists("articles-cms/server.js")) && (await fileExists("html/assets/sd-analytics.js"))) {
     const serverSrc = await fs.readFile(path.join(ROOT, "articles-cms/server.js"), "utf8");
     const clientSrc = await fs.readFile(path.join(ROOT, "html/assets/sd-analytics.js"), "utf8");
@@ -409,6 +714,202 @@ async function main() {
       throw new Error(
         `Analytics goal mismatch between server.js and sd-analytics.js (only server: [${onlyServer.join(", ")}], only client: [${onlyClient.join(", ")}])`,
       );
+    }
+    const goalBudget = spec.analytics?.mumro_goal_budget;
+    if (typeof goalBudget === "number" && serverGoals.size > goalBudget) {
+      throw new Error(
+        `Analytics goal count (${serverGoals.size}) exceeds spec.analytics.mumro_goal_budget (${goalBudget})`,
+      );
+    }
+    if (!/\bglobalPrivacyControl\b/.test(clientSrc)) {
+      throw new Error("html/assets/sd-analytics.js must honor navigator.globalPrivacyControl");
+    }
+    if (/new\s+URLSearchParams\(\s*location\.href\s*\)/.test(clientSrc)) {
+      throw new Error("html/assets/sd-analytics.js must not pass raw location.href directly to URLSearchParams");
+    }
+  }
+
+  // 7b. Asset ?v= parity for sd-analytics.js and local /assets/... file existence across html/*.html and articles-cms/server.js
+  const assetScanFiles = allTracked.filter((f) => /^html\/[^/]+\.html$/.test(f) || f === "articles-cms/server.js");
+  const sdAnalyticsVersions = new Map();
+  for (const rel of assetScanFiles) {
+    const content = await fs.readFile(path.join(ROOT, rel), "utf8");
+    for (const m of content.matchAll(
+      /["'`](?:https:\/\/swiadek-dziejow\.pl)?(\/assets\/[A-Za-z0-9_./-]+\.[A-Za-z0-9]{2,6})(?:\?[^"'`\s<>)]*)?["'`]/g,
+    )) {
+      const assetPath = m[1];
+      const diskRel = `html${assetPath}`;
+      if (!(await fileExists(diskRel))) {
+        throw new Error(`Broken local asset reference "${assetPath}" in ${rel} (missing ${diskRel})`);
+      }
+    }
+    for (const m of content.matchAll(/\/assets\/sd-analytics\.js(?:\?v=([A-Za-z0-9._-]+))?/g)) {
+      const ver = m[1] || "";
+      if (!ver) {
+        throw new Error(`${rel} references /assets/sd-analytics.js without a ?v= cache-busting token`);
+      }
+      if (!sdAnalyticsVersions.has(ver)) sdAnalyticsVersions.set(ver, []);
+      sdAnalyticsVersions.get(ver).push(rel);
+    }
+  }
+  if (sdAnalyticsVersions.size > 1) {
+    const summary = [...sdAnalyticsVersions.entries()]
+      .map(([v, files]) => `${v} (${[...new Set(files)].join(", ")})`)
+      .join(" vs ");
+    throw new Error(`sd-analytics.js ?v= version mismatch across portal/CMS: ${summary}`);
+  }
+
+  // 7c. Seed fixture JSON validation (no expiring X-Amz-* URLs, no oversized inline base64 data:image/ payloads)
+  if (await fileExists("articles-cms/fixtures/articles.seed.json")) {
+    const seedRaw = await fs.readFile(path.join(ROOT, "articles-cms/fixtures/articles.seed.json"), "utf8");
+    let seedParsed;
+    try {
+      seedParsed = JSON.parse(seedRaw);
+    } catch (err) {
+      throw new Error(`Invalid JSON in articles-cms/fixtures/articles.seed.json: ${err.message}`);
+    }
+    if (!Array.isArray(seedParsed) || seedParsed.length === 0) {
+      throw new Error("articles-cms/fixtures/articles.seed.json must be a non-empty JSON array");
+    }
+    if (/X-Amz-/i.test(seedRaw)) {
+      throw new Error("articles-cms/fixtures/articles.seed.json must not contain expiring X-Amz-* presigned URLs");
+    }
+    if (/data:image\/[^"'\s]{200,}/i.test(seedRaw)) {
+      throw new Error("articles-cms/fixtures/articles.seed.json must not contain oversized inline base64 data:image/ payloads");
+    }
+  }
+
+  // 7d. SEO & GEO static validation (robots.txt, static HTML JSON-LD & meta, sitemap-pages.xml)
+  if (seoGeo) {
+    const robotsRel = "html/robots.txt";
+    const robotsTxt = await fs.readFile(path.join(ROOT, robotsRel), "utf8");
+    if (!robotsTxt.includes(`Sitemap: ${canonicalOrigin}/sitemap.xml`)) {
+      throw new Error(`${robotsRel} must declare "Sitemap: ${canonicalOrigin}/sitemap.xml"`);
+    }
+    const robotsNoComments = robotsTxt.replace(/#.*$/gm, "");
+    if (/^\s*Disallow:\s*\/(?:_next|_astro)(?:\/|\s|$)/im.test(robotsNoComments)) {
+      throw new Error(`${robotsRel} must not disallow static bundle assets (/_next/ or /_astro/)`);
+    }
+    const robotGroups = parseRobotsTxtGroups(robotsTxt);
+    const allRobotRules = robotGroups.flatMap((g) => g.rules);
+    if (!allRobotRules.some((r) => r.type === "disallow" && r.path === "/api/")) {
+      throw new Error(`${robotsRel} must declare "Disallow: /api/"`);
+    }
+    for (const crawler of seoGeo.required_ai_crawlers || []) {
+      const matchingGroups = robotGroups.filter((g) =>
+        g.agents.some((a) => a.toLowerCase() === crawler.toLowerCase()),
+      );
+      if (matchingGroups.length === 0) {
+        throw new Error(`${robotsRel} is missing explicit User-agent block for AI crawler: ${crawler}`);
+      }
+      for (const g of matchingGroups) {
+        if (g.rules.some((r) => r.type === "disallow" && r.path === "/")) {
+          throw new Error(`${robotsRel} must not disallow root "/" for AI crawler: ${crawler}`);
+        }
+      }
+    }
+
+    for (const pageRel of seoGeo.required_static_pages || []) {
+      const pageHtml = await fs.readFile(path.join(ROOT, pageRel), "utf8");
+      const jsonLdMatches = [...pageHtml.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)];
+      if (jsonLdMatches.length === 0) {
+        throw new Error(`${pageRel} must include at least one <script type="application/ld+json"> block`);
+      }
+      const allJsonLdNodes = [];
+      for (const jm of jsonLdMatches) {
+        let parsed;
+        try {
+          parsed = JSON.parse(jm[1]);
+        } catch (err) {
+          throw new Error(`${pageRel} contains invalid JSON-LD: ${err.message}`);
+        }
+        collectJsonLdNodes(parsed, allJsonLdNodes);
+      }
+
+      if (pageRel === "html/index.html") {
+        const orgNode = allJsonLdNodes.find((n) => n["@id"] === `${canonicalOrigin}/#organization`);
+        if (!orgNode) {
+          throw new Error(`${pageRel} JSON-LD must include @id "${canonicalOrigin}/#organization"`);
+        }
+        if (typeof orgNode.publishingPrinciples !== "string" || !orgNode.publishingPrinciples.trim()) {
+          throw new Error(`${pageRel} #organization JSON-LD must include publishingPrinciples`);
+        }
+      }
+
+      const links = findHtmlTags(pageHtml, "link");
+      const metas = findHtmlTags(pageHtml, "meta");
+
+      const hasCanonical = links.some(
+        (l) =>
+          (l.rel || "").toLowerCase().split(/\s+/).includes("canonical") &&
+          (l.href || "").startsWith(`${canonicalOrigin}/`),
+      );
+      if (!hasCanonical) {
+        throw new Error(`${pageRel} must declare canonical link under ${canonicalOrigin}/`);
+      }
+
+      const hasMaxImagePreview = metas.some(
+        (m) => (m.name || "").toLowerCase() === "robots" && /\bmax-image-preview:large\b/i.test(m.content || ""),
+      );
+      if (!hasMaxImagePreview) {
+        throw new Error(`${pageRel} robots meta tag must include max-image-preview:large`);
+      }
+
+      const descMeta = metas.find((m) => (m.name || "").toLowerCase() === "description");
+      const descText = (descMeta?.content || "").trim();
+      if (!descText || descText.length > 165) {
+        throw new Error(`${pageRel} meta description must be non-empty and <= 165 chars (got ${descText.length})`);
+      }
+
+      if (!pageHtml.includes("/o-projekcie#prywatnosc")) {
+        throw new Error(`${pageRel} must include /o-projekcie#prywatnosc privacy link`);
+      }
+
+      const hasLlmsLink = links.some(
+        (l) =>
+          (l.rel || "").toLowerCase().split(/\s+/).includes("alternate") &&
+          (l.type || "").toLowerCase() === "text/markdown" &&
+          l.href === `${canonicalOrigin}/llms.txt`,
+      );
+      if (!hasLlmsLink) {
+        throw new Error(
+          `${pageRel} must include <link rel="alternate" type="text/markdown" href="${canonicalOrigin}/llms.txt">`,
+        );
+      }
+
+      const hasRssLink = links.some(
+        (l) =>
+          (l.rel || "").toLowerCase().split(/\s+/).includes("alternate") &&
+          (l.type || "").toLowerCase() === "application/rss+xml" &&
+          Boolean((l.href || "").trim()),
+      );
+      if (!hasRssLink) {
+        throw new Error(`${pageRel} must include <link rel="alternate" type="application/rss+xml" ...>`);
+      }
+
+      if (pageRel === "html/index.html" || pageRel === "html/o-projekcie.html") {
+        const hasTwitterAlt = metas.some(
+          (m) => (m.name || "").toLowerCase() === "twitter:image:alt" && (m.content || "").trim().length > 0,
+        );
+        if (!hasTwitterAlt) {
+          throw new Error(`${pageRel} must declare non-empty <meta name="twitter:image:alt">`);
+        }
+      }
+    }
+
+    const sitemapPagesRel = "html/sitemap-pages.xml";
+    const sitemapPagesXml = await fs.readFile(path.join(ROOT, sitemapPagesRel), "utf8");
+    const locs = [...sitemapPagesXml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1].trim());
+    if (locs.length === 0) {
+      throw new Error(`${sitemapPagesRel} must contain at least one <loc> entry`);
+    }
+    for (const loc of locs) {
+      if (!loc.startsWith(`${canonicalOrigin}/`)) {
+        throw new Error(`${sitemapPagesRel} <loc> must start with ${canonicalOrigin}/: ${loc}`);
+      }
+      if (/\.html(?:$|[?#])/i.test(loc) || /(?:^|\/)404(?:$|[./?#])/i.test(loc.slice(canonicalOrigin.length))) {
+        throw new Error(`${sitemapPagesRel} must not contain .html alias or 404 URL: ${loc}`);
+      }
     }
   }
 

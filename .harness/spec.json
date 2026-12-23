@@ -1,5 +1,5 @@
 {
-  "version": "1.2.0",
+  "version": "1.3.0",
   "project": "swiadek-dziejow",
   "primary_repo": "RolePlayingTech/swiadek-dziejow.pl",
   "required_docs": [
@@ -18,6 +18,7 @@
     "docs/agent/historical-taxonomy.schema.json"
   ],
   "required_scripts": [
+    "dev-server.js",
     "scripts/backup-articles.mjs",
     "scripts/check-harness.mjs",
     "scripts/deploy.sh",
@@ -26,7 +27,8 @@
     "scripts/smoke-test.mjs",
     "scripts/ops/swiadek-backup.sh",
     "scripts/ops/swiadek-healthcheck.sh",
-    "scripts/ops/swiadek-restore-drill.sh"
+    "scripts/ops/swiadek-restore-drill.sh",
+    "tests/e2e/portal.spec.mjs"
   ],
   "required_configs": [
     "deploy/nginx/swiadek-dziejow.pl.conf",
@@ -41,8 +43,34 @@
     "deploy/systemd/swiadek-backup.timer",
     "deploy/systemd/swiadek-healthcheck.service",
     "deploy/systemd/swiadek-healthcheck.timer",
-    "articles-cms/fixtures/articles.seed.json"
+    "articles-cms/fixtures/articles.seed.json",
+    "html/robots.txt",
+    "html/sitemap-pages.xml"
   ],
+  "analytics": {
+    "mumro_goal_budget": 20,
+    "reserved_goals": ["outbound_partystage_click"]
+  },
+  "seo_geo": {
+    "canonical_origin": "https://swiadek-dziejow.pl",
+    "required_ai_crawlers": [
+      "OAI-SearchBot",
+      "PerplexityBot",
+      "ClaudeBot",
+      "GPTBot",
+      "Google-Extended"
+    ],
+    "required_cms_discovery_routes": [
+      "/sitemap.xml",
+      "/llms.txt",
+      "/llms-full.txt"
+    ],
+    "required_static_pages": [
+      "html/index.html",
+      "html/o-projekcie.html",
+      "html/warsztat-historyczny.html"
+    ]
+  },
   "partystage_integration": {
     "status": "HOLD",
     "target_domain": "partystage.pl",
