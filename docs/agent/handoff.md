@@ -2,7 +2,7 @@
 
 ## Raport odbiorczy Etapu 2A (scalone do `main`) i Etapu 2B (SEO/GEO + Harness v1.3.0) — 2026-12-23
 
-**Data / agent / zakres:** `2026-12-23` · Rój agentów Antigravity · `RolePlayingTech/swiadek-dziejow.pl` (bazowy `main` po Etapie 2A: `77fc16c7f6c6dd1a2da019ddaf2b1d77ed1e2c5d`; prace Etapu 2B realizowane równolegle w gałęziach `feat/geo-cms-part`, `feat/geo-frontend-part`, `feat/geo-harness-part` przed finalnym scaleniem i produkcyjnym wdrożeniem `./scripts/deploy.sh --with-system`).
+**Data / agent / zakres:** `2026-12-23` · Rój agentów Antigravity · `RolePlayingTech/swiadek-dziejow.pl` (bazowy `main` po Etapie 2A: `77fc16c7f6c6dd1a2da019ddaf2b1d77ed1e2c5d`; prace Etapu 2B zintegrowane na gałęzi `feat/seo-geo-harness-v1.3` przed finalnym scaleniem i produkcyjnym wdrożeniem `./scripts/deploy.sh --with-system`).
 
 ### 1. Stan Etapu 2A (scalone do `origin/main` i zsynchronizowane lokalnie)
 1. **PR #49 (`fix/analytics-privacy-mobile-seo`)** — scalony jako `14c0ef38320d72f1d8ab704a036005afb0bdd107` (CI `2/2 PASS`): prywatność GPC/DNT, sanitizacja zapisanych UTM w `sd-analytics.js`, korekty mobilne i `axe-core`, przywrócony test `/historia-technologii/sitemap.xml` i obsługa trybu dev/prod w `smoke-test.mjs`.
@@ -16,7 +16,7 @@
   - Kontrakty `analytics` (`mumro_goal_budget: 20`, `reserved_goals: ["outbound_partystage_click"]`) i `seo_geo` (`canonical_origin`, `required_ai_crawlers`, `required_cms_discovery_routes`, `required_static_pages`), wymagane `dev-server.js`, `tests/e2e/portal.spec.mjs`, `html/robots.txt`, `html/sitemap-pages.xml`.
   - Kontrola spójności `?v=` dla `/assets/sd-analytics.js` i istnienia wszystkich lokalnych zasobów `/assets/...`, parytet tras CMS Nginx ↔ `dev-server.js` ↔ `articles-cms/server.js`, kontrola `add_header` w blokach `if (...)`, `proxy_http_version 1.1` / zakaz `Upgrade` na upstreamach HTTP-only, dyrektywy `swiadek-static-csp.conf`, walidacja `html/robots.txt`, JSON-LD (`@id/#organization` + `publishingPrinciples`), metadanych SEO/GEO statycznych stron, `html/sitemap-pages.xml`, zakaz przywracania legacy plików (`articles-cms/data/articles.json`, `deploy/historia-technologii-shell/**`), wykrywanie refresh tokenów Google OAuth (`1//...`), walidacja `articles.seed.json` oraz rozszerzony strażnik `HOLD` (w tym `articles-cms/llms-catalog.js`).
 - **Smoke-test (`scripts/smoke-test.mjs`)**: weryfikacja `GET /llms.txt` i `GET /llms-full.txt` (`200`, `text/markdown`, brak `noindex`, `# Świadek Dziejów`, brak `<script>`), `GET /robots.txt` (boty AI + `Sitemap`), dynamicznego `<lastmod>` w `/sitemap.xml`, wzbogaconego RSS 2.0 (`xmlns:atom`, `atom:link rel="self"`, `lastBuildDate`), ujednoliconego `@graph` JSON-LD artykułu, nagłówków `404` CMS (`X-Robots-Tag: noindex`, `Cache-Control: no-store`) oraz parytetu wyszukiwania z polskimi znakami (`#41`).
-- **Wdrożenie produkcyjne i smoke-test na żywo**: **OCZEKUJE** na scalenie wszystkich 3 gałęzi Etapu 2B (`feat/geo-cms-part`, `feat/geo-frontend-part`, `feat/geo-harness-part`), pomyślne CI oraz atomowe wykonanie `./scripts/deploy.sh --dry-run` -> `./scripts/deploy.sh --with-system` (produkcja nadal pracuje na sprzed-wdrożeniowym `9b4dfe4` do czasu wykonania wdrożenia).
+- **Wdrożenie produkcyjne i smoke-test na żywo**: **OCZEKUJE** na scalenie gałęzi `feat/seo-geo-harness-v1.3` do `main`, pomyślne CI oraz atomowe wykonanie `./scripts/deploy.sh --dry-run` -> `./scripts/deploy.sh --with-system` (produkcja nadal pracuje na sprzed-wdrożeniowym `9b4dfe4` do czasu wykonania wdrożenia).
 
 ---
 
