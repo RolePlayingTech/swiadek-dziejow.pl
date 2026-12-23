@@ -75,8 +75,11 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
     expect(resp?.status()).toBe(200);
     await expect(page.locator("h1")).toHaveText("Artykuły historyczne");
 
-    // Live instant client-side search filter + 16:9 cover thumbnails
-    await expect(page.locator(".featured-media img")).toHaveAttribute("loading", "lazy");
+    // Live instant client-side search filter + 16:9 cover thumbnails (compatible with lazy or eager LCP cover)
+    const featuredImg = page.locator(".featured-media img");
+    await expect(featuredImg).toHaveAttribute("src", /.+/);
+    await expect(featuredImg).toHaveAttribute("width", /^\d+$/);
+    await expect(featuredImg).toHaveAttribute("height", /^\d+$/);
     expect(await page.locator(".card-media img").count()).toBeGreaterThanOrEqual(1);
     const searchInput = page.locator("#articleSearch");
     await expect(searchInput).toBeVisible();
@@ -236,24 +239,17 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
     expect(await notFound.text()).toContain("noindex");
   });
 
-  test("WCAG 2.1 A/AA automated audit via axe-core across representative routes", async ({ browser }) => {
-    const ctx = await browser.newContext({ bypassCSP: true, viewport: { width: 1440, height: 900 } });
+  async function runAxeAudit(browser, isMobile, routes) {
+    const ctx = await browser.newContext({
+      bypassCSP: true,
+      viewport: isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      isMobile,
+      hasTouch: isMobile,
+    });
     const page = await ctx.newPage();
     await blockExternalAnalyticsInE2E(page);
 
-    for (const route of [
-      "/",
-      "/o-projekcie",
-      "/warsztat-historyczny",
-      "/nie-ma-takiej-strony-404",
-      "/artykuly-historyczne",
-      "/artykuly-historyczne/nie-istnieje-404",
-      "/artykuly-historyczne/pol-pot-i-kambodza",
-      "/artykuly-historyczne/ii-eskadra-pacyfiku-bitwa-pod-cuszima-1904-1905",
-      "/artykuly-historyczne/5-najbardziej-pechowych-miejsc-na-swiecie",
-      "/historia-technologii",
-      "/historia-technologii/era-atomowa-i-kosmiczna",
-    ]) {
+    for (const route of routes) {
       await page.goto(route, { waitUntil: "networkidle" });
       await page.evaluate(() => {
         document.querySelectorAll(".reveal").forEach((el) => el.classList.add("in"));
@@ -268,10 +264,35 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
         });
         return res.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length }));
       });
-      expect(violations, `WCAG violations on ${route}`).toEqual([]);
+      expect(violations, `WCAG violations on ${route} (${isMobile ? "mobile" : "desktop"})`).toEqual([]);
     }
 
     await ctx.close();
+  }
+
+  test("WCAG 2.1 A/AA automated audit via axe-core: portal & articles CMS (desktop & mobile)", async ({ browser, isMobile }) => {
+    test.setTimeout(60_000);
+    await runAxeAudit(browser, isMobile, [
+      "/",
+      "/o-projekcie",
+      "/warsztat-historyczny",
+      "/nie-ma-takiej-strony-404",
+      "/artykuly-historyczne",
+      "/artykuly-historyczne/nie-istnieje-404",
+      "/artykuly-historyczne/pol-pot-i-kambodza",
+      "/artykuly-historyczne/ii-eskadra-pacyfiku-bitwa-pod-cuszima-1904-1905",
+      "/artykuly-historyczne/5-najbardziej-pechowych-miejsc-na-swiecie",
+    ]);
+  });
+
+  test("WCAG 2.1 A/AA automated audit via axe-core: static sub-apps (desktop & mobile)", async ({ browser, isMobile }) => {
+    test.setTimeout(60_000);
+    await runAxeAudit(browser, isMobile, [
+      "/historia-polski/",
+      "/historia-technologii",
+      "/historia-technologii/era-atomowa-i-kosmiczna",
+      "/historia-technologii/nieistnieje-404",
+    ]);
   });
 
   test("Mumro conversion beacons, first-party rollup, session UTMs, Atlas host isolation & 404 zero-analytics", async ({ browser }) => {
@@ -431,5 +452,335 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
       .toBe(true);
     expect(atlasGifUrls).toEqual([]);
     await atlasCtx.close();
+  });
+
+  test("mobile table horizontal scroll without clipping (390px & 320px) and mobile touch targets >= 44px", async ({ page, isMobile }) => {
+    test.skip(!isMobile, "Mobile-specific layout & touch-target regression suite");
+    await blockExternalAnalyticsInE2E(page);
+
+    // 1) Article with table + TOC must never clip content or table off-screen at 390px or 320px
+    for (const vp of [
+      { width: 390, height: 844 },
+      { width: 320, height: 640 },
+    ]) {
+      await page.setViewportSize(vp);
+      await page.goto("/artykuly-historyczne/pierwsza-stala-poczta-w-polsce-krakow-wieden-wenecja-1558-1562");
+      const tableCheck = await page.evaluate(() => {
+        const content = document.querySelector(".content");
+        const table = document.querySelector(".content table");
+        const cRect = content.getBoundingClientRect();
+        const tRect = table.getBoundingClientRect();
+        const st = getComputedStyle(table);
+        return {
+          docOverflow: document.documentElement.scrollWidth > window.innerWidth,
+          contentRight: Math.round(cRect.right),
+          tableRight: Math.round(tRect.right),
+          innerW: window.innerWidth,
+          tableScrollW: table.scrollWidth,
+          tableClientW: table.clientWidth,
+          display: st.display,
+          overflowX: st.overflowX,
+        };
+      });
+      expect(tableCheck.docOverflow).toBe(false);
+      expect(tableCheck.contentRight).toBeLessThanOrEqual(tableCheck.innerW);
+      expect(tableCheck.tableRight).toBeLessThanOrEqual(tableCheck.innerW);
+      expect(tableCheck.display).toBe("block");
+      expect(tableCheck.overflowX).toBe("auto");
+      expect(tableCheck.tableScrollW).toBeGreaterThan(tableCheck.tableClientW);
+    }
+
+    // 2) Touch targets >= 44px on 390x844 across static pages and CMS
+    await page.setViewportSize({ width: 390, height: 844 });
+    const assertMinHeight = async (selector, minH = 44, minW = 44) => {
+      const boxes = await page.locator(selector).evaluateAll((els) =>
+        els.map((el) => {
+          const r = el.getBoundingClientRect();
+          return { text: (el.textContent || "").trim().slice(0, 30), w: Math.round(r.width), h: Math.round(r.height) };
+        }),
+      );
+      expect(boxes.length, `No elements matched ${selector}`).toBeGreaterThan(0);
+      for (const b of boxes) {
+        expect(b.h, `${selector} ("${b.text}") height ${b.h} < ${minH}`).toBeGreaterThanOrEqual(minH);
+        expect(b.w, `${selector} ("${b.text}") width ${b.w} < ${minW}`).toBeGreaterThanOrEqual(minW);
+      }
+    };
+
+    await page.goto("/");
+    await assertMinHeight(".brand");
+    await assertMinHeight(".hero-author");
+    await assertMinHeight(".articles-all");
+    await assertMinHeight(".films-actions .text-link");
+    await assertMinHeight(".path-links a");
+    await assertMinHeight(".footer-col a");
+
+    await page.goto("/o-projekcie");
+    await assertMinHeight(".document-nav a");
+    await assertMinHeight(".author-profiles a");
+    await assertMinHeight(".footer-col a");
+
+    await page.goto("/warsztat-historyczny");
+    await assertMinHeight(".workshop-step summary");
+
+    await page.goto("/artykuly-historyczne");
+    await assertMinHeight(".brand");
+    await page.locator(".nav-toggle").click();
+    await assertMinHeight("#siteLinks a");
+    await page.keyboard.press("Escape");
+    await assertMinHeight(".footer-col a");
+
+    await page.goto("/artykuly-historyczne/pierwsza-stala-poczta-w-polsce-krakow-wieden-wenecja-1558-1562");
+    await assertMinHeight(".breadcrumbs a");
+    await assertMinHeight(".share-link");
+    await assertMinHeight(".footer-col a");
+  });
+
+  test("analytics privacy (#40): GPC/DNT opt-out, PII query & referrer stripping, DOM clobbering, UTM reset & dedup (#37)", async ({ browser }) => {
+    // 1) GPC (navigator.globalPrivacyControl === true) must silence all analytics even when E2E flag is set
+    const gpcCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const gpcPage = await gpcCtx.newPage();
+    let gpcRequests = 0;
+    await gpcPage.route("https://app.mumro.io/api/website-analytics/script.js*", (r) =>
+      r.fulfill({ status: 200, contentType: "application/javascript", body: "" }),
+    );
+    await gpcPage.route("https://app.mumro.io/api/website-analytics/collect.gif*", (r) => {
+      gpcRequests += 1;
+      return r.fulfill({ status: 204, body: "" });
+    });
+    await gpcPage.route("**/api/mumro/article-metrics", (r) => {
+      gpcRequests += 1;
+      return r.fulfill({ status: 202, contentType: "application/json", body: '{"ok":true}' });
+    });
+    await gpcPage.addInitScript(() => {
+      window.__SWIADEK_E2E_ANALYTICS_TEST__ = true;
+      Object.defineProperty(navigator, "globalPrivacyControl", { value: true, configurable: true });
+    });
+    await gpcPage.goto("/");
+    await gpcPage.evaluate(() => {
+      window.sdTrack?.("outbound_youtube_click", { videoId: "Bd5HwWzBNY0", placement: "gpc_test" });
+    });
+    await gpcPage.waitForTimeout(250);
+    expect(gpcRequests).toBe(0);
+    await gpcCtx.close();
+
+    // 2) PII stripping (#40), UTM campaign reset & 5x CTA deduplication (#37), dropbox.com non-social, data-sd-placement & DOM clobbering
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await ctx.newPage();
+    const mumroGifs = [];
+    const rollups = [];
+
+    await page.route("https://app.mumro.io/api/website-analytics/script.js*", (r) =>
+      r.fulfill({ status: 200, contentType: "application/javascript", body: "" }),
+    );
+    await page.route("https://app.mumro.io/api/website-analytics/collect.gif*", (r) => {
+      mumroGifs.push(new URL(r.request().url()));
+      return r.fulfill({ status: 204, body: "" });
+    });
+    await page.route("https://i.ytimg.com/**", (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360"></svg>',
+      }),
+    );
+    await page.route("**/api/mumro/article-metrics", async (r) => {
+      if (r.request().method() === "POST") rollups.push(r.request().postDataJSON());
+      await r.continue();
+    });
+    await page.addInitScript(() => {
+      window.__SWIADEK_E2E_ANALYTICS_TEST__ = true;
+      Object.defineProperty(document, "referrer", {
+        value: "https://external.example/private/path?secret=topsecret&email=user@example.com",
+        configurable: true,
+      });
+    });
+
+    // Landing with campaign #1 + fake PII query params & hash
+    await page.goto(
+      "/artykuly-historyczne/pol-pot-i-kambodza?utm_source=youtube&utm_medium=video_desc&utm_campaign=OLD_CAMP&email=jan@example.com&token=secret123#private",
+    );
+    // Click YouTube link with data-sd-placement="article_head" (without data-sd-goal)
+    await page.evaluate(() => {
+      const ytHead = document.querySelector('a[data-sd-placement="article_head"]');
+      ytHead.addEventListener("click", (e) => e.preventDefault(), { once: true });
+      ytHead.click();
+    });
+    await expect.poll(() => mumroGifs.length).toBeGreaterThanOrEqual(1);
+
+    const firstGif = mumroGifs[0];
+    const sentU = firstGif.searchParams.get("u") || "";
+    const sentR = firstGif.searchParams.get("r") || "";
+    expect(sentU).toContain("utm_source=youtube");
+    expect(sentU).toContain("utm_campaign=OLD_CAMP");
+    expect(sentU).not.toContain("email");
+    expect(sentU).not.toContain("jan@example.com");
+    expect(sentU).not.toContain("token");
+    expect(sentU).not.toContain("secret123");
+    expect(sentU).not.toContain("#private");
+    expect(sentR).toBe("https://external.example");
+    expect(sentR).not.toContain("topsecret");
+    expect(rollups.some((p) => p.goal === "outbound_youtube_click" && p.placement === "article_head")).toBe(true);
+
+    // New incomplete campaign (?utm_source=newsletter) must RESET stale utm_medium/utm_campaign (#37)
+    await page.goto("/?utm_source=newsletter");
+    // Click same CTA 5 times: 1 unique Mumro conversion + 5 raw rollup events (#37)
+    const gifCountBefore = mumroGifs.length;
+    const rollupCountBefore = rollups.filter((p) => p.goal === "outbound_youtube_click" && p.video_id === "YEE7k9hQVOI").length;
+    await page.evaluate(() => {
+      // 1) Inject DOM clobbering anchor to verify sd-analytics ignores Element overrides (#13)
+      const clobber = document.createElement("a");
+      clobber.id = "__SWIADEK_METRICS_URL__";
+      clobber.href = "https://evil.example/steal";
+      document.body.appendChild(clobber);
+
+      const card = document.querySelector('a[data-sd-video="YEE7k9hQVOI"]');
+      card.addEventListener("click", (e) => e.preventDefault());
+      card.click(); // exercised under DOM clobbering Element
+
+      // 2) Also verify protocol-relative URL override ("//evil.example/...") is rejected
+      window.__SWIADEK_METRICS_URL__ = "//evil.example/steal";
+      for (let i = 0; i < 4; i += 1) card.click();
+    });
+
+    await expect
+      .poll(() => rollups.filter((p) => p.goal === "outbound_youtube_click" && p.video_id === "YEE7k9hQVOI").length - rollupCountBefore)
+      .toBe(5);
+    const newCtaGifs = mumroGifs.slice(gifCountBefore).filter((u) => u.searchParams.get("goal") === "outbound_youtube_click");
+    expect(newCtaGifs).toHaveLength(1);
+    expect(newCtaGifs[0].searchParams.get("us")).toBe("newsletter");
+    expect(newCtaGifs[0].searchParams.get("um")).toBeNull();
+    expect(newCtaGifs[0].searchParams.get("uc")).toBeNull();
+
+    // Verify *x.com domain (dropbox.com) is classified as outbound_source_click, NOT social_outbound_click
+    await page.goto("/o-projekcie");
+    await page.evaluate(() => {
+      const link = document.createElement("a");
+      link.href = "https://www.dropbox.com/s/test-source";
+      link.textContent = "Źródło testowe";
+      document.querySelector("main.document").appendChild(link);
+      link.addEventListener("click", (e) => e.preventDefault(), { once: true });
+      link.click();
+    });
+    await expect
+      .poll(() => rollups.some((p) => p.goal === "outbound_source_click" && p.placement === "dropbox.com"))
+      .toBe(true);
+    expect(rollups.some((p) => p.goal === "social_outbound_click" && p.placement === "x")).toBe(false);
+
+    // Verify dirty legacy & stored sessionStorage UTM values are re-sanitized through tok() and accepted with 202 (never 422)
+    const metricsStatuses = [];
+    page.on("response", (resp) => {
+      if (resp.url().includes("/api/mumro/article-metrics") && resp.request().method() === "POST") {
+        metricsStatuses.push({ status: resp.status(), body: resp.request().postDataJSON() });
+      }
+    });
+
+    await page.evaluate(() => {
+      sessionStorage.removeItem("mumro_wa_utm_swiadek-dziejow.pl");
+      sessionStorage.setItem(
+        "mumro_wa_utm_wa_DRu7oiXMoXiW117JsnANN4fb",
+        JSON.stringify({ us: "żółć email@evil.com!", um: "video desc #1", uc: "kampania ąćęłńóśźż?bad=1" }),
+      );
+    });
+    await page.goto("/warsztat-historyczny");
+    await expect
+      .poll(() =>
+        metricsStatuses.some(
+          (r) =>
+            r.status === 202 &&
+            r.body.path === "/warsztat-historyczny" &&
+            r.body.utm_source === "zolc_emailevil.com" &&
+            r.body.utm_medium === "video_desc_1" &&
+            r.body.utm_campaign === "kampania_acelnoszzbad1",
+        ),
+      )
+      .toBe(true);
+
+    await page.evaluate(() => {
+      sessionStorage.setItem(
+        "mumro_wa_utm_swiadek-dziejow.pl",
+        JSON.stringify({ us: "  @dirty source! ", um: 12345, uc: "direct" }),
+      );
+    });
+    await page.goto("/o-projekcie");
+    await expect
+      .poll(() =>
+        metricsStatuses.some(
+          (r) =>
+            r.status === 202 &&
+            r.body.path === "/o-projekcie" &&
+            r.body.utm_source === "dirty_source" &&
+            r.body.utm_medium === undefined &&
+            r.body.utm_campaign === undefined,
+        ),
+      )
+      .toBe(true);
+    expect(metricsStatuses.every((r) => r.status === 202)).toBe(true);
+
+    await ctx.close();
+  });
+
+  test("SEO, CWV preloads, #39 chronology/labels, #38 curation (HOLD PartyStage), footer privacy & dev-server CSP/400", async ({ page, request }) => {
+    await blockExternalAnalyticsInE2E(page);
+
+    // 1) dev-server CSP & malformed URI 400
+    const homeResp = await request.get("/");
+    expect(homeResp.status()).toBe(200);
+    expect(homeResp.headers()["content-security-policy"]).toContain("default-src 'self'");
+    const badUri = await request.get("/%E0%A4%A");
+    expect(badUri.status()).toBe(400);
+    const hp404 = await request.get("/historia-polski/404", { maxRedirects: 0 });
+    expect(hp404.status()).toBe(404);
+
+    // 2) Homepage SEO, JSON-LD SearchAction & VideoObject ISO-8601, font preloads, #39 & #38
+    await page.goto("/");
+    const homeAudit = await page.evaluate(() => {
+      const desc = document.querySelector('meta[name="description"]')?.getAttribute("content") || "";
+      const fontPreloads = document.querySelectorAll('link[rel="preload"][as="font"]').length;
+      const ld = JSON.parse(document.querySelector('script[type="application/ld+json"]').textContent);
+      const graph = ld["@graph"] || [];
+      const website = graph.find((n) => n["@type"] === "WebSite");
+      const videos = graph.filter((n) => n["@type"] === "VideoObject");
+      const marqueeText = document.getElementById("marquee")?.textContent || "";
+      const htmlLower = document.documentElement.outerHTML.toLowerCase();
+      return {
+        descLen: desc.length,
+        fontPreloads,
+        hasSearchAction: website?.potentialAction?.["@type"] === "SearchAction",
+        videoDates: videos.map((v) => v.uploadDate),
+        marqueeText,
+        hasPolskaRange: document.getElementById("polska")?.textContent?.includes("V–X w. – 1989") || false,
+        curationCards: document.querySelectorAll("#zacznij-tutaj .curation-card").length,
+        pathCards: document.querySelectorAll("#zacznij-tutaj .path-card").length,
+        hasPartyStageMention: htmlLower.includes("partystage"),
+        hasPrivacyFooterLink: !!document.querySelector('footer a[href="/o-projekcie#prywatnosc"]'),
+      };
+    });
+
+    expect(homeAudit.descLen).toBeLessThanOrEqual(160);
+    expect(homeAudit.fontPreloads).toBeGreaterThanOrEqual(2);
+    expect(homeAudit.hasSearchAction).toBe(true);
+    expect(homeAudit.videoDates.length).toBeGreaterThanOrEqual(3);
+    for (const d of homeAudit.videoDates) {
+      expect(d).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/);
+    }
+    expect(homeAudit.marqueeText).toContain("Ślady kontrolowanego ognia");
+    expect(homeAudit.marqueeText).toContain("Wyprawa Kolumba");
+    expect(homeAudit.marqueeText).not.toContain("1 500 000 p.n.e.");
+    expect(homeAudit.marqueeText).not.toContain("Odkrycie Ameryki");
+    expect(homeAudit.hasPolskaRange).toBe(true);
+    expect(homeAudit.curationCards).toBe(4);
+    expect(homeAudit.pathCards).toBe(3);
+    expect(homeAudit.hasPartyStageMention).toBe(false);
+    expect(homeAudit.hasPrivacyFooterLink).toBe(true);
+
+    // 3) Privacy link & font preloads across static pages
+    for (const route of ["/o-projekcie", "/warsztat-historyczny", "/nie-ma-takiej-strony-404"]) {
+      await page.goto(route);
+      await expect(page.locator('footer a[href="/o-projekcie#prywatnosc"]')).toBeAttached();
+      expect(await page.locator('link[rel="preload"][as="font"]').count()).toBeGreaterThanOrEqual(2);
+    }
+    await page.goto("/o-projekcie");
+    const aboutDesc = (await page.locator('meta[name="description"]').getAttribute("content")) || "";
+    expect(aboutDesc.length).toBeLessThanOrEqual(160);
   });
 });

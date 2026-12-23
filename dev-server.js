@@ -24,6 +24,18 @@ const CMS_PORT = Number(process.env.CMS_PORT || 3004);
 const CMS_HOST = "127.0.0.1";
 const ROOT = path.join(__dirname, "html");
 
+function loadStaticCsp() {
+  try {
+    const raw = fs.readFileSync(path.join(__dirname, "deploy", "nginx", "snippets", "swiadek-static-csp.conf"), "utf8");
+    const match = raw.match(/add_header\s+Content-Security-Policy\s+"([^"]+)"/);
+    return match ? match[1] : "";
+  } catch {
+    return "";
+  }
+}
+
+const STATIC_CSP = loadStaticCsp();
+
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -84,28 +96,42 @@ function proxyToCms(req, res) {
 
 /* ---- safe static file resolution (no directory traversal) ---- */
 function resolvePath(urlPath) {
-  const decoded = decodeURIComponent(urlPath.split("?")[0].split("#")[0]);
+  let decoded;
+  try {
+    decoded = decodeURIComponent(urlPath.split("?")[0].split("#")[0]);
+  } catch (err) {
+    if (err instanceof URIError) return { error: 400 };
+    throw err;
+  }
+  if (decoded.includes("\0")) return { error: 400 };
   const clean = path.normalize(decoded).replace(/^(\.\.[/\\])+/, "");
-  let target = path.join(ROOT, clean);
-  if (!target.startsWith(ROOT)) return null;
-  return target;
+  const target = path.resolve(ROOT, clean.replace(/^[/\\]+/, ""));
+  if (target !== ROOT && !target.startsWith(ROOT + path.sep)) return { error: 403 };
+  return { target };
 }
 
 async function serveStatic(req, res) {
-  let target = resolvePath(req.url);
-  if (!target) {
-    res.writeHead(403).end("Forbidden");
+  const resolved = resolvePath(req.url || "/");
+  if (resolved.error === 400) {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" }).end("Bad Request");
     return;
   }
+  if (resolved.error || !resolved.target) {
+    res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" }).end("Forbidden");
+    return;
+  }
+  let target = resolved.target;
 
   const reqUrl = req.url || "/";
   const qIdx = reqUrl.indexOf("?");
   const reqPathname = qIdx === -1 ? reqUrl : reqUrl.slice(0, qIdx);
   const reqSearch = qIdx === -1 ? "" : reqUrl.slice(qIdx);
 
-  // Mirror Nginx canonical static routing for /historia-technologii (no trailing slash).
+  // Mirror Nginx canonical static routing for /historia-technologii (no trailing slash) and /historia-polski/404.
   if (reqPathname === "/historia-technologii") {
     target = path.join(ROOT, "historia-technologii", "index.html");
+  } else if (/^\/historia-polski\/404(?:\/index\.html|\.html|\/)?$/.test(reqPathname)) {
+    target = "";
   } else if (/^\/historia-technologii\/404(?:\.html|\/)?$/.test(reqPathname)) {
     target = "";
   } else if (reqPathname.startsWith("/historia-technologii/")) {
@@ -171,6 +197,9 @@ async function serveStatic(req, res) {
       "X-Frame-Options": "SAMEORIGIN",
       "Referrer-Policy": "strict-origin-when-cross-origin",
       "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+      "X-Robots-Tag": "noindex",
+      "Cache-Control": "no-store",
+      ...(STATIC_CSP ? { "Content-Security-Policy": STATIC_CSP } : {}),
     };
     if (fs.existsSync(notFound)) {
       res.writeHead(404, errorHeaders);
@@ -189,6 +218,7 @@ async function serveStatic(req, res) {
     "X-Frame-Options": "SAMEORIGIN",
     "Referrer-Policy": "strict-origin-when-cross-origin",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    ...(ext === ".html" && STATIC_CSP ? { "Content-Security-Policy": STATIC_CSP } : {}),
   });
   fs.createReadStream(target).pipe(res);
 }
