@@ -10,7 +10,29 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import vm from "node:vm";
 import { sanitizeHtml } from "./sanitize-html.js";
-import { createCmsServer, embedYouTube, foldPolish, isPrivateOrLocalUrl } from "./server.js";
+import {
+  createCmsServer,
+  embedYouTube,
+  extractArticleCitations,
+  foldPolish,
+  htmlToMarkdown,
+  isPrivateOrLocalUrl,
+} from "./server.js";
+
+function extractJsonLdNodes(html) {
+  const scripts = [...html.matchAll(/<script type="application\/ld\+json">([^<]+)<\/script>/g)].map((m) =>
+    JSON.parse(m[1]),
+  );
+  const nodes = [];
+  for (const doc of scripts) {
+    if (Array.isArray(doc["@graph"])) {
+      nodes.push(...doc["@graph"]);
+    } else {
+      nodes.push(doc);
+    }
+  }
+  return { scripts, nodes };
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_PATH = path.join(__dirname, "server.js");
@@ -77,6 +99,7 @@ test("public copy, imports, structured data, search/tags and CSP hash work end-t
         topic: "Polska, XX wiek",
         seo_title: "Historia i pamięć - opracowanie",
         meta_description: "Dedykowany opis meta niezależny od leadu artykułu.",
+        faq_schema: true,
         faq: [
           { question: "Kiedy wydano dokument?", answer: "W styczniu 2026 roku." },
         ],
@@ -101,8 +124,13 @@ test("public copy, imports, structured data, search/tags and CSP hash work end-t
   assert.match(html, /<meta property="og:image:height" content="720">/);
   assert.match(html, /<p class="article-standfirst">Opis – kontekst<\/p>/);
   assert.match(html, /Fakt – interpretacja/);
-  assert.match(html, /href="\/assets\/articles\.css\?v=20261222"/);
+  assert.match(html, /href="\/assets\/articles\.css\?v=20261223"/);
   assert.match(html, /src="\/assets\/sd-analytics\.js\?v=20261222"/);
+  assert.match(html, /<link rel="alternate" type="text\/markdown" title="Świadek Dziejów – llms\.txt" href="https:\/\/swiadek-dziejow\.pl\/llms\.txt">/);
+  assert.match(html, /<meta name="author" content="Grzegorz Stuczyński">/);
+  assert.match(html, /<meta property="article:author" content="https:\/\/swiadek-dziejow\.pl\/o-projekcie#autor">/);
+  assert.match(html, /<meta property="article:section" content="Polska">/);
+  assert.match(html, /<meta property="article:tag" content="Polska">/);
   assert.match(html, /<a href="\/o-projekcie#prywatnosc">Prywatność i analityka<\/a>/);
   assert.doesNotMatch(html, /Prywatność i statystyki/);
   assert.doesNotMatch(html, /class="brand"[^>]*aria-label=/);
@@ -125,17 +153,23 @@ test("public copy, imports, structured data, search/tags and CSP hash work end-t
   assert.ok(scriptPolicy.includes(`'sha256-${hash}'`));
   assert.ok(!scriptPolicy.includes("'unsafe-inline'"));
 
-  const structured = [...html.matchAll(/<script type="application\/ld\+json">([^<]+)<\/script>/g)].map((entry) =>
-    JSON.parse(entry[1]),
-  );
-  const types = structured.map((item) => item["@type"]);
-  assert.deepEqual(types, ["Article", "BreadcrumbList", "VideoObject", "FAQPage"]);
-  const [articleSchema, breadcrumbs, videoSchema, faqSchema] = structured;
+  const { scripts, nodes } = extractJsonLdNodes(html);
+  assert.equal(scripts.length, 1, "Article page must emit a single consolidated JSON-LD @graph script");
+  assert.equal(scripts[0]["@context"], "https://schema.org");
+  const types = nodes.map((item) => item["@type"]);
+  assert.deepEqual(types, ["Organization", "Article", "BreadcrumbList", "VideoObject", "FAQPage"]);
+  const [orgSchema, articleSchema, breadcrumbs, videoSchema, faqSchema] = nodes;
+  assert.equal(orgSchema["@id"], "https://swiadek-dziejow.pl/#organization");
+  assert.equal(orgSchema.publishingPrinciples, "https://swiadek-dziejow.pl/o-projekcie#zrodla");
   assert.equal(articleSchema.datePublished, "2026-01-01T12:00:00.000Z");
   assert.equal(articleSchema.author["@type"], "Person");
   assert.equal(articleSchema.author["@id"], "https://swiadek-dziejow.pl/o-projekcie#autor");
+  assert.equal(articleSchema.publisher["@id"], "https://swiadek-dziejow.pl/#organization");
+  assert.equal(articleSchema.isAccessibleForFree, true);
+  assert.ok(articleSchema.wordCount > 0);
   assert.equal(breadcrumbs.itemListElement.at(-1).item, articleSchema.mainEntityOfPage["@id"]);
   assert.equal(videoSchema.embedUrl, "https://www.youtube-nocookie.com/embed/7BHBd5FdgeM");
+  assert.equal(videoSchema.publisher["@id"], "https://swiadek-dziejow.pl/#organization");
   assert.equal(faqSchema.mainEntity[0].name, "Kiedy wydano dokument?");
 
   for (const [alias, canonical] of [
@@ -589,7 +623,7 @@ test("merged 12-article dataset renders all 12 essays with VideoObject Clip chap
     assert.doesNotMatch(body, /\u2014|&mdash;|&#8212;/, `Unexpected em-dash on ${record.slug}`);
   }
 
-  // Deep check on new SEO articles (VideoObject with Clip hasPart + thumbnailUrl array + FAQPage + og:image:alt)
+  // Deep check on new SEO articles (unified @graph: Organization, Article w/ citation & wordCount, VideoObject Clip chapters, opt-in FAQPage)
   for (const [slug, ytId] of [
     ["ii-eskadra-pacyfiku-bitwa-pod-cuszima-1904-1905", "Bd5HwWzBNY0"],
     ["5-najbardziej-pechowych-miejsc-na-swiecie", "YEE7k9hQVOI"],
@@ -598,21 +632,25 @@ test("merged 12-article dataset renders all 12 essays with VideoObject Clip chap
     assert.match(html, new RegExp(`data-yt="${ytId}"`));
     assert.match(html, /property="og:image:alt" content="[^"]{15,}"/);
 
-    const schemas = [...html.matchAll(/<script type="application\/ld\+json">([^<]+)<\/script>/g)].map((m) =>
-      JSON.parse(m[1]),
-    );
-    const videoSchema = schemas.find((s) => s["@type"] === "VideoObject");
-    const faqSchema = schemas.find((s) => s["@type"] === "FAQPage");
+    const { scripts, nodes } = extractJsonLdNodes(html);
+    assert.equal(scripts.length, 1, `Expected single @graph JSON-LD script on ${slug}`);
+    const articleSchema = nodes.find((s) => s["@type"] === "Article");
+    const videoSchema = nodes.find((s) => s["@type"] === "VideoObject");
+    const faqSchema = nodes.find((s) => s["@type"] === "FAQPage");
+    assert.ok(articleSchema, `Missing Article on ${slug}`);
+    assert.ok(articleSchema.wordCount > 100, `Expected wordCount > 100 on ${slug}`);
+    assert.ok(Array.isArray(articleSchema.citation) && articleSchema.citation.length >= 6, `Expected citations on ${slug}`);
     assert.ok(videoSchema, `Missing VideoObject on ${slug}`);
-    assert.ok(faqSchema, `Missing FAQPage on ${slug}`);
+    // FAQPage is strictly opt-in via metadata.faq_schema === true (seed articles keep faq for llms-full.txt without FAQPage schema)
+    assert.equal(faqSchema, undefined, `FAQPage must be omitted without faq_schema: true on ${slug}`);
     assert.ok(Array.isArray(videoSchema.thumbnailUrl) && videoSchema.thumbnailUrl.length >= 2);
     assert.ok(Array.isArray(videoSchema.hasPart) && videoSchema.hasPart.length >= 4, `Expected Clip chapters on ${slug}`);
     assert.equal(videoSchema.hasPart[0]["@type"], "Clip");
     assert.equal(typeof videoSchema.hasPart[0].startOffset, "number");
-    assert.ok(faqSchema.mainEntity.length >= 5, `Expected >=5 FAQ entries on ${slug}`);
+    assert.equal(videoSchema.publisher["@id"], "https://swiadek-dziejow.pl/#organization");
   }
 
-  // Verify POST /api/mumro/articles accepts an enriched payload with metadata.video.hasPart + metadata.faq
+  // Verify POST /api/mumro/articles accepts an enriched payload with metadata.video.hasPart + metadata.faq + faq_schema: true
   const cuszima = mergedArticles.find((a) => a.slug === "ii-eskadra-pacyfiku-bitwa-pod-cuszima-1904-1905");
   const apiRes = await fetch(`${base}/api/mumro/articles`, {
     method: "POST",
@@ -628,11 +666,16 @@ test("merged 12-article dataset renders all 12 essays with VideoObject Clip chap
         content_html: cuszima.content_html,
         status: "publish",
         published_at: cuszima.published_at,
-        metadata: cuszima.metadata,
+        metadata: { ...cuszima.metadata, faq_schema: true },
       },
     }),
   });
   assert.equal(apiRes.status, 200);
+  const cuszimaOptInHtml = await (
+    await fetch(`${base}/artykuly-historyczne/ii-eskadra-pacyfiku-bitwa-pod-cuszima-1904-1905`)
+  ).text();
+  const cuszimaOptInFaq = extractJsonLdNodes(cuszimaOptInHtml).nodes.find((n) => n["@type"] === "FAQPage");
+  assert.ok(cuszimaOptInFaq && cuszimaOptInFaq.mainEntity.length >= 5, "Expected FAQPage when faq_schema: true");
 });
 
 test("zero-PII analytics rollup /api/mumro/article-metrics: allowlist, Atlas CORS, bot guard, auth GET, render cache invalidation & 65 concurrent POSTs", { timeout: 25000 }, async (t) => {
@@ -1316,10 +1359,8 @@ test("P1 #34 & #14: Mumro featured_image, YouTube HD maxresdefault fallback, nes
   assert.match(html1, /<p>Podsumowanie tej epoki zawiera również <a href="https:\/\/www\.youtube\.com\/watch\?v=7BHBd5FdgeM">archiwalny komentarz redakcji<\/a>\.<\/p>/);
   assert.match(html1, /<p>Ten tekst omawia także bardzo szczegółowo bitwę morską, a\u00A0dodatkowo poleca <a href="https:\/\/youtu\.be\/DEkShMN4F-A">film dokumentalny<\/a>\.<\/p>/);
 
-  // Article JSON-LD must include featured image and VideoObject must prefer maxresdefault + hqdefault
-  const schemas1 = [...html1.matchAll(/<script type="application\/ld\+json">([^<]+)<\/script>/g)].map((m) =>
-    JSON.parse(m[1]),
-  );
+  // Article JSON-LD @graph must include featured image and VideoObject must prefer maxresdefault + hqdefault
+  const { nodes: schemas1 } = extractJsonLdNodes(html1);
   const artSchema1 = schemas1.find((s) => s["@type"] === "Article");
   const vidSchema1 = schemas1.find((s) => s["@type"] === "VideoObject");
   assert.deepEqual(artSchema1.image, ["https://swiadek-dziejow.pl/assets/articles/enigma-social.jpg"]);
@@ -1349,9 +1390,7 @@ test("P1 #34 & #14: Mumro featured_image, YouTube HD maxresdefault fallback, nes
   const html2 = await (await fetch(`${base}/artykuly-historyczne/artykul-z-samym-filmem-yt`)).text();
   assert.match(html2, /property="og:image" content="https:\/\/i\.ytimg\.com\/vi\/YEE7k9hQVOI\/maxresdefault\.jpg"/);
   assert.match(html2, /<figcaption>Pechowe miejsca – odcinek<\/figcaption>/);
-  const schemas2 = [...html2.matchAll(/<script type="application\/ld\+json">([^<]+)<\/script>/g)].map((m) =>
-    JSON.parse(m[1]),
-  );
+  const { nodes: schemas2 } = extractJsonLdNodes(html2);
   assert.deepEqual(schemas2.find((s) => s["@type"] === "Article").image, [
     "https://i.ytimg.com/vi/YEE7k9hQVOI/maxresdefault.jpg",
   ]);
@@ -1940,4 +1979,438 @@ test("Stage 2A review fixes: #41 server-filtered search UX, YT index card fallba
     await new Promise((r) => setTimeout(r, 30));
   }
   assert.equal(flushed, true, "Metrics retry timer must persist re-queued events once I/O recovers");
+});
+
+test("Stage 2B GEO & SEO: /llms.txt, /llms-full.txt, htmlToMarkdown, dynamic sitemapIndexXml, unified @graph, key_facts, Zaktualizowano, semantic breadcrumbs, enriched RSS & AI bot filter", { timeout: 20000 }, async (t) => {
+  // 1) Unit test htmlToMarkdown safety & fidelity
+  const dirtyHtml = [
+    '<nav><a href="/">Ukryte menu</a></nav>',
+    '<script>alert("xss")</script>',
+    "<style>.evil { display:none }</style>",
+    "<h2>Przełom 1905</h2>",
+    '<p>Wartość 2 &lt; 5 oraz 8 &gt; 3, a w tekście &lt;script&gt;alert(1)&lt;/script&gt; i <a href="/o-projekcie">link lokalny</a>.</p>',
+    "<table><thead><tr><th>Rok</th><th>Zdarzenie</th></tr></thead><tbody><tr><td>966</td><td>Chrzest</td></tr></tbody></table>",
+    '<figure><iframe src="https://www.youtube.com/embed/Bd5HwWzBNY0?start=45" title="Bitwa — mapa"></iframe><figcaption>Mapa bitwy — opis</figcaption></figure>',
+    "<ul><li>Źródło pierwsze</li><li>Źródło drugie</li></ul>",
+  ].join("\n");
+  const md = htmlToMarkdown(dirtyHtml, { baseUrl: "https://swiadek-dziejow.pl" });
+  assert.doesNotMatch(md, /<script/i, "htmlToMarkdown must never emit raw <script>");
+  assert.doesNotMatch(md, /Ukryte menu/, "htmlToMarkdown must strip <nav>");
+  assert.doesNotMatch(md, /\.evil/, "htmlToMarkdown must strip <style>");
+  assert.match(md, /#### Przełom 1905/);
+  assert.match(md, /2 < 5 oraz 8 > 3/);
+  assert.match(md, /\[link lokalny\]\(https:\/\/swiadek-dziejow\.pl\/o-projekcie\)/);
+  assert.match(md, /\| Rok \| Zdarzenie \|/);
+  assert.match(md, /\| 966 \| Chrzest \|/);
+  assert.match(md, /https:\/\/www\.youtube\.com\/watch\?v=Bd5HwWzBNY0&t=45/);
+  assert.match(md, /- Źródło pierwsze/);
+
+  // 2) Unit test extractArticleCitations (both metadata.sources and <h2>Źródła i bibliografia</h2>)
+  const fromMeta = extractArticleCitations(
+    { metadata: { sources: ["Archiwum Akt Nowych, sygn. 123", { title: "Muzeum Historii Polski", url: "https://muzhp.pl/" }] } },
+    "<h2>Źródła i bibliografia</h2><ul><li>Ignorowane gdy metadata.sources podane</li></ul>",
+  );
+  assert.equal(fromMeta.length, 2);
+  assert.match(fromMeta[0], /Archiwum Akt Nowych/);
+  assert.match(fromMeta[1], /Muzeum Historii Polski – https:\/\/muzhp\.pl\//);
+
+  const fromBody = extractArticleCitations(
+    { metadata: {} },
+    "<h2>Treść</h2><p>Tekst.</p><h2>Źródła i bibliografia</h2><ul><li>Józef Wiesław Dyskant, Cuszima 1905, MON</li><li>Dzieje.pl — kalendarium bitwy</li></ul>",
+  );
+  assert.deepEqual(fromBody, [
+    "Józef Wiesław Dyskant, Cuszima 1905, MON",
+    "Dzieje.pl – kalendarium bitwy",
+  ]);
+
+  // 3) Controlled-clock + custom temp htmlDir integration test
+  const tempHtmlDir = await fs.mkdtemp(path.join(os.tmpdir(), "sd-html-sitemaps-"));
+  t.after(() => fs.rm(tempHtmlDir, { recursive: true, force: true }));
+  await fs.mkdir(path.join(tempHtmlDir, "historia-polski"), { recursive: true });
+  await fs.mkdir(path.join(tempHtmlDir, "historia-technologii"), { recursive: true });
+  await fs.writeFile(
+    path.join(tempHtmlDir, "sitemap-pages.xml"),
+    '<?xml version="1.0"?><urlset><url><loc>https://swiadek-dziejow.pl/</loc><lastmod>2026-12-23</lastmod></url><url><loc>https://swiadek-dziejow.pl/o-projekcie</loc><lastmod>2026-12-10</lastmod></url></urlset>',
+  );
+  // No <lastmod> tags -> must fall back to file mtime (YYYY-MM-DD)
+  const hpSmPath = path.join(tempHtmlDir, "historia-polski", "sitemap-historia-polski.xml");
+  await fs.writeFile(
+    hpSmPath,
+    '<?xml version="1.0"?><urlset><url><loc>https://swiadek-dziejow.pl/historia-polski/</loc></url></urlset>',
+  );
+  const fixedMtime = new Date("2026-12-19T08:00:00Z");
+  await fs.utimes(hpSmPath, fixedMtime, fixedMtime);
+  await fs.writeFile(
+    path.join(tempHtmlDir, "historia-technologii", "sitemap.xml"),
+    '<?xml version="1.0"?><urlset><url><loc>https://swiadek-dziejow.pl/historia-technologii</loc><lastmod>2026-12-20</lastmod></url></urlset>',
+  );
+
+  let mockNow = Date.parse("2026-12-23T10:00:00Z");
+  const { base } = await startInProcessCms(
+    t,
+    [
+      {
+        external_id: "geo-pub",
+        source_key: "geo:1",
+        slug: "bitwa-pod-cuszima-geo",
+        title: "Bitwa pod Cuszimą – analiza źródłowa",
+        excerpt: "Kluczowe fakty i źródła z wojny rosyjsko-japońskiej.",
+        featured_image: { url: "/assets/articles/enigma-social.jpg", alt: "Mapa bitwy", width: 1200, height: 630 },
+        content_html: [
+          "<h2>Przebieg operacji</h2>",
+          "<p>II Eskadra Pacyfiku pokonała ponad 33 000 kilometrów przed starciem w Cieśninie Cuszimskiej.</p>",
+          '<figure><iframe src="https://www.youtube.com/embed/Bd5HwWzBNY0" title="Cuszima — część 1"></iframe></figure>',
+          '<figure><iframe src="https://www.youtube.com/embed/YEE7k9hQVOI" title="Kontekst geograficzny"></iframe></figure>',
+          "<h2>Źródła i bibliografia</h2>",
+          "<ul><li>Józef Wiesław Dyskant, Cuszima 1905, Wydawnictwo MON</li><li>Archiwum Marynarki Wojennej – raporty 1905</li></ul>",
+        ].join("\n"),
+        status: "published",
+        published_at: "2026-12-10T10:00:00Z",
+        updated_at: "2026-12-22T15:30:00Z",
+        metadata: {
+          tags: ["Bitwa pod Cuszimą", "Historia morska"],
+          category: "Analiza współczesna",
+          key_facts: [
+            "Rejs II Eskadry Pacyfiku trwał 224 dni (33 000 km).",
+            "Decydująca bitwa rozegrała się 27–28 maja 1905 roku.",
+          ],
+          faq: [
+            { question: "Ile trwał rejs?", answer: "Dokładnie 224 dni od wyjścia z Lipawy." },
+          ],
+        },
+      },
+      {
+        external_id: "geo-same-day",
+        source_key: "geo:same",
+        slug: "artykul-bez-aktualizacji",
+        title: "Artykuł bez późniejszej aktualizacji",
+        content_html: "<p>Krótki tekst historyczny.</p>",
+        status: "published",
+        published_at: "2026-12-20T10:00:00Z",
+        updated_at: "2026-12-20T18:00:00Z",
+      },
+      {
+        external_id: "geo-sched",
+        source_key: "geo:sched",
+        slug: "przyszly-artykul-geo",
+        title: "Przyszły artykuł zaplanowany",
+        excerpt: "Nie powinien wyciec przed datą publikacji.",
+        content_html: "<p>Tajna treść przed premierą.</p>",
+        status: "scheduled",
+        scheduled_at: "2026-12-23T12:00:00Z",
+        updated_at: "2026-12-23T09:00:00Z",
+      },
+      {
+        external_id: "geo-draft",
+        source_key: "geo:draft",
+        slug: "ukryty-szkic-geo",
+        title: "Ukryty szkic redakcyjny",
+        content_html: "<p>Szkic roboczy.</p>",
+        status: "draft",
+        updated_at: "2026-12-23T09:30:00Z",
+      },
+    ],
+    { nowFn: () => mockNow, htmlDir: tempHtmlDir },
+  );
+
+  // 3a) Dynamic /sitemap.xml derives static sub-sitemap <lastmod> from actual files (zero hardcoded 2026-12-01)
+  const smResp1 = await fetch(`${base}/sitemap.xml`);
+  assert.equal(smResp1.status, 200);
+  const smXml1 = await smResp1.text();
+  assert.match(smXml1, /<loc>https:\/\/swiadek-dziejow\.pl\/sitemap-pages\.xml<\/loc><lastmod>2026-12-23<\/lastmod>/);
+  assert.match(
+    smXml1,
+    /<loc>https:\/\/swiadek-dziejow\.pl\/historia-polski\/sitemap-historia-polski\.xml<\/loc><lastmod>2026-12-19<\/lastmod>/,
+  );
+  assert.match(
+    smXml1,
+    /<loc>https:\/\/swiadek-dziejow\.pl\/historia-technologii\/sitemap\.xml<\/loc><lastmod>2026-12-20<\/lastmod>/,
+  );
+  assert.doesNotMatch(smXml1, /2026-12-01/);
+
+  // Updating static sitemap file on disk immediately updates /sitemap.xml lastmod and ETag
+  await fs.writeFile(
+    path.join(tempHtmlDir, "sitemap-pages.xml"),
+    '<?xml version="1.0"?><urlset><url><loc>https://swiadek-dziejow.pl/</loc><lastmod>2026-12-29</lastmod></url></urlset>',
+  );
+  const smResp2 = await fetch(`${base}/sitemap.xml`, {
+    headers: { "If-None-Match": smResp1.headers.get("etag") },
+  });
+  assert.equal(smResp2.status, 200);
+  assert.match(
+    await smResp2.text(),
+    /<loc>https:\/\/swiadek-dziejow\.pl\/sitemap-pages\.xml<\/loc><lastmod>2026-12-29<\/lastmod>/,
+  );
+
+  // 3b) /llms.txt and /llms-full.txt headers, content, draft/future exclusion, ETag 304, HEAD, 301 & scheduled clock
+  const llmsResp = await fetch(`${base}/llms.txt`);
+  assert.equal(llmsResp.status, 200);
+  assert.equal(llmsResp.headers.get("content-type"), "text/markdown; charset=utf-8");
+  assert.equal(llmsResp.headers.get("cache-control"), "public, max-age=600, stale-while-revalidate=3600");
+  assert.equal(llmsResp.headers.get("x-robots-tag"), null, "/llms.txt must NOT set X-Robots-Tag: noindex");
+  assert.equal(llmsResp.headers.get("x-content-type-options"), "nosniff");
+  const llmsEtag = llmsResp.headers.get("etag");
+  assert.ok(llmsEtag);
+  const llmsBody = await llmsResp.text();
+  assert.ok(llmsBody.startsWith("# Świadek Dziejów"), "/llms.txt must start with # Świadek Dziejów");
+  assert.match(llmsBody, /https:\/\/swiadek-dziejow\.pl\/o-projekcie#zrodla/);
+  assert.match(llmsBody, /Historia Polski \(22 rozdziały, V–X w\. – 1989\)/);
+  assert.match(llmsBody, /Historia Technologii \(10 epok\)/);
+  assert.match(llmsBody, /https:\/\/atlas\.swiadek-dziejow\.pl\//);
+  assert.match(llmsBody, /https:\/\/swiadek-dziejow\.pl\/milionerzy-1923/);
+  assert.match(llmsBody, /https:\/\/swiadek-dziejow\.pl\/wielki-trebusz/);
+  assert.match(llmsBody, /https:\/\/swiadek-dziejow\.pl\/warsztat-historyczny/);
+  assert.match(llmsBody, /https:\/\/www\.youtube\.com\/@swiadek_dziejow/);
+  assert.match(llmsBody, /bitwa-pod-cuszima-geo\)\s+\[Analiza współczesna\]/);
+  assert.doesNotMatch(llmsBody, /przyszly-artykul-geo/, "Future scheduled article must not appear in /llms.txt");
+  assert.doesNotMatch(llmsBody, /ukryty-szkic-geo/, "Draft article must not appear in /llms.txt");
+  assert.doesNotMatch(llmsBody, /<script/i);
+  assert.doesNotMatch(llmsBody, /partystage\.(?:pl|fun)/i);
+
+  // Conditional 304, HEAD, trailing-slash 301, and 405 on /llms.txt
+  assert.equal((await fetch(`${base}/llms.txt`, { headers: { "If-None-Match": llmsEtag } })).status, 304);
+  const llmsHead = await fetch(`${base}/llms.txt`, { method: "HEAD" });
+  assert.equal(llmsHead.status, 200);
+  assert.equal(await llmsHead.text(), "");
+  assert.equal((await fetch(`${base}/llms.txt`, { method: "POST" })).status, 405);
+  const llmsSlash = await fetch(`${base}/llms.txt/`, { redirect: "manual" });
+  assert.equal(llmsSlash.status, 301);
+  assert.equal(llmsSlash.headers.get("location"), "/llms.txt");
+
+  const fullResp = await fetch(`${base}/llms-full.txt`);
+  assert.equal(fullResp.status, 200);
+  assert.equal(fullResp.headers.get("content-type"), "text/markdown; charset=utf-8");
+  assert.equal(fullResp.headers.get("cache-control"), "public, max-age=1800, stale-while-revalidate=3600");
+  assert.equal(fullResp.headers.get("x-robots-tag"), null);
+  const fullEtag = fullResp.headers.get("etag");
+  const fullBody = await fullResp.text();
+  assert.ok(fullBody.startsWith("# Świadek Dziejów"));
+  assert.match(fullBody, /### Bitwa pod Cuszimą – analiza źródłowa/);
+  assert.match(fullBody, /#### Najważniejsze fakty/);
+  assert.match(fullBody, /Rejs II Eskadry Pacyfiku trwał 224 dni/);
+  assert.match(fullBody, /#### Najczęstsze pytania \(FAQ\)/);
+  assert.match(fullBody, /Dokładnie 224 dni od wyjścia z Lipawy/);
+  assert.match(fullBody, /https:\/\/www\.youtube\.com\/watch\?v=Bd5HwWzBNY0/);
+  assert.doesNotMatch(fullBody, /przyszly-artykul-geo/);
+  assert.doesNotMatch(fullBody, /ukryty-szkic-geo/);
+  assert.doesNotMatch(fullBody, /<script/i);
+  assert.doesNotMatch(fullBody, /partystage\.(?:pl|fun)/i);
+  assert.equal((await fetch(`${base}/llms-full.txt`, { headers: { "If-None-Match": fullEtag } })).status, 304);
+
+  // Advance clock past scheduled_at -> both /llms.txt and /llms-full.txt invalidate ETag & include scheduled article
+  mockNow = Date.parse("2026-12-23T12:00:05Z");
+  const llmsAfter = await fetch(`${base}/llms.txt`, { headers: { "If-None-Match": llmsEtag } });
+  assert.equal(llmsAfter.status, 200);
+  assert.notEqual(llmsAfter.headers.get("etag"), llmsEtag);
+  const llmsAfterText = await llmsAfter.text();
+  assert.match(llmsAfterText, /przyszly-artykul-geo/);
+  assert.doesNotMatch(llmsAfterText, /ukryty-szkic-geo/);
+
+  const fullAfter = await fetch(`${base}/llms-full.txt`, { headers: { "If-None-Match": fullEtag } });
+  assert.equal(fullAfter.status, 200);
+  assert.match(await fullAfter.text(), /Tajna treść przed premierą\./);
+
+  // 3c) Article page GEO template, unified @graph, multi-video SeekToAction, key_facts, Zaktualizowano & semantic breadcrumbs
+  const artHtml = await (await fetch(`${base}/artykuly-historyczne/bitwa-pod-cuszima-geo`)).text();
+  assert.match(
+    artHtml,
+    /<nav class="breadcrumb breadcrumbs" aria-label="Ścieżka nawigacji">\s*<ol>\s*<li><a href="\/">Świadek Dziejów<\/a><\/li>\s*<li><a href="\/artykuly-historyczne">Artykuły historyczne<\/a><\/li>\s*<li><span aria-current="page">Bitwa pod Cuszimą – analiza źródłowa<\/span><\/li>\s*<\/ol>\s*<\/nav>/,
+  );
+  assert.match(artHtml, /<aside class="key-facts wrap" aria-label="Najważniejsze fakty">\s*<h2>W skrócie – najważniejsze fakty<\/h2>/);
+  assert.match(artHtml, /Zaktualizowano: <time datetime="2026-12-22T15:30:00\.000Z">22 grudnia 2026<\/time>/);
+  assert.match(artHtml, /<a href="\/o-projekcie#zrodla">Metodologia i źródła<\/a>/);
+  assert.match(artHtml, /<meta property="article:section" content="Analiza współczesna">/);
+  assert.match(artHtml, /<meta property="article:tag" content="Bitwa pod Cuszimą">/);
+  assert.match(artHtml, /<meta property="article:tag" content="Historia morska">/);
+
+  // Same-day updated article must NOT show Zaktualizowano
+  const sameDayHtml = await (await fetch(`${base}/artykuly-historyczne/artykul-bez-aktualizacji`)).text();
+  assert.doesNotMatch(sameDayHtml, /Zaktualizowano:/);
+
+  // Unified @graph assertions
+  const { scripts, nodes } = extractJsonLdNodes(artHtml);
+  assert.equal(scripts.length, 1);
+  const orgNode = nodes.find((n) => n["@type"] === "Organization");
+  const artNode = nodes.find((n) => n["@type"] === "Article");
+  const videoNodes = nodes.filter((n) => n["@type"] === "VideoObject");
+  const faqNode = nodes.find((n) => n["@type"] === "FAQPage");
+  assert.equal(orgNode["@id"], "https://swiadek-dziejow.pl/#organization");
+  assert.equal(orgNode.publishingPrinciples, "https://swiadek-dziejow.pl/o-projekcie#zrodla");
+  assert.ok(orgNode.knowsAbout.includes("Historia Polski"));
+  assert.equal(artNode["@id"], "https://swiadek-dziejow.pl/artykuly-historyczne/bitwa-pod-cuszima-geo#article");
+  assert.equal(artNode.articleSection, "Analiza współczesna");
+  assert.equal(artNode.isAccessibleForFree, true);
+  assert.equal(artNode.isPartOf["@id"], "https://swiadek-dziejow.pl/artykuly-historyczne#collection");
+  assert.deepEqual(artNode.speakable.cssSelector, [".article-head h1", ".article-standfirst", ".key-facts"]);
+  assert.equal(artNode.citation.length, 2);
+  assert.equal(videoNodes.length, 2, "Expected 2 VideoObject nodes for 2 embedded YouTube videos");
+  assert.deepEqual(artNode.video, [
+    { "@id": "https://swiadek-dziejow.pl/artykuly-historyczne/bitwa-pod-cuszima-geo#video" },
+    { "@id": "https://swiadek-dziejow.pl/artykuly-historyczne/bitwa-pod-cuszima-geo#video-2" },
+  ]);
+  assert.equal(videoNodes[0].potentialAction["@type"], "SeekToAction");
+  assert.equal(videoNodes[1].potentialAction["@type"], "SeekToAction");
+  assert.equal(faqNode, undefined, "FAQPage must stay omitted unless metadata.faq_schema === true");
+
+  // Index collectionIndexJsonLd uses Organization + CollectionPage + BreadcrumbList in @graph
+  const indexHtml = await (await fetch(`${base}/artykuly-historyczne`)).text();
+  const { nodes: indexNodes } = extractJsonLdNodes(indexHtml);
+  const indexOrgNode = indexNodes.find((n) => n["@type"] === "Organization");
+  const collectionNode = indexNodes.find((n) => n["@type"] === "CollectionPage");
+  assert.ok(indexOrgNode, "Index @graph must include Organization node referenced by CollectionPage.publisher");
+  assert.equal(indexOrgNode["@id"], "https://swiadek-dziejow.pl/#organization");
+  assert.equal(indexOrgNode.publishingPrinciples, "https://swiadek-dziejow.pl/o-projekcie#zrodla");
+  assert.equal(collectionNode["@id"], "https://swiadek-dziejow.pl/artykuly-historyczne#collection");
+  assert.equal(collectionNode.isPartOf["@id"], "https://swiadek-dziejow.pl/#website");
+  assert.equal(collectionNode.publisher["@id"], "https://swiadek-dziejow.pl/#organization");
+  assert.match(collectionNode.description, /Świadka Dziejów – eseje/);
+
+  // 3d) Validation of metadata.key_facts, metadata.faq_schema & metadata.sources via POST /api/mumro/articles
+  for (const [id, metadata] of [
+    ["bad-kf-too-many", { key_facts: Array.from({ length: 9 }, (_, i) => `Fakt ${i}`) }],
+    ["bad-kf-too-long", { key_facts: ["x".repeat(285)] }],
+    ["bad-kf-empty", { key_facts: ["   "] }],
+    ["bad-faq-schema", { faq_schema: "yes" }],
+    ["bad-sources", { sources: [{ title: "Bad", url: "https://127.0.0.1/internal" }] }],
+  ]) {
+    const r = await fetch(`${base}/api/mumro/articles`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer test-only-secret" },
+      body: JSON.stringify({ site: { id: "geo" }, article: { id, title: "Test", status: "publish", metadata } }),
+    });
+    assert.equal(r.status, 422, `Expected 422 for ${id}`);
+  }
+
+  // 3e) Enriched RSS 2.0 (/artykuly-historyczne/feed.xml)
+  const rssXml = await (await fetch(`${base}/artykuly-historyczne/feed.xml`)).text();
+  assert.match(rssXml, /xmlns:atom="http:\/\/www\.w3\.org\/2005\/Atom"/);
+  assert.match(rssXml, /xmlns:dc="http:\/\/purl\.org\/dc\/elements\/1\.1\/"/);
+  assert.match(
+    rssXml,
+    /<atom:link href="https:\/\/swiadek-dziejow\.pl\/artykuly-historyczne\/feed\.xml" rel="self" type="application\/rss\+xml"\/>/,
+  );
+  assert.match(rssXml, /<lastBuildDate>[^<]+GMT<\/lastBuildDate>/);
+  assert.match(rssXml, /<dc:creator>Grzegorz Stuczyński<\/dc:creator>/);
+  assert.match(rssXml, /<category>Bitwa pod Cuszimą<\/category>/);
+  assert.match(rssXml, /<category>Historia morska<\/category>/);
+  assert.match(
+    rssXml,
+    /<enclosure url="https:\/\/swiadek-dziejow\.pl\/assets\/articles\/enigma-social\.jpg" length="0" type="image\/jpeg"\/>/,
+  );
+
+  // 3f) AI search bots ignored by /api/mumro/article-metrics
+  for (const botUa of [
+    "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; OAI-SearchBot/1.0",
+    "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0",
+    "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; PerplexityBot/1.0",
+    "Perplexity-User/1.0",
+    "Claude-SearchBot/1.0",
+    "Claude-User/1.0",
+    "Google-Extended/1.0",
+    "Applebot-Extended/0.3",
+  ]) {
+    const r = await fetch(`${base}/api/mumro/article-metrics`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "User-Agent": botUa },
+      body: JSON.stringify({ host: "swiadek-dziejow.pl", event_type: "pageview", path: "/" }),
+    });
+    assert.equal(r.status, 202, `Expected 202 ignored for ${botUa}`);
+    assert.deepEqual(await r.json(), { ok: true, ignored: "bot" }, `Expected bot ignore for ${botUa}`);
+  }
+  const rollupAfterBots = await (
+    await fetch(`${base}/api/mumro/article-metrics`, {
+      headers: { Authorization: "Bearer test-only-secret" },
+    })
+  ).json();
+  assert.equal(rollupAfterBots.hosts["swiadek-dziejow.pl"].pageviews, 0, "AI bots must not inflate pageviews");
+});
+
+test("Stage 2B review fixes (#43/#44): htmlToMarkdown no double-processing, FAQ dedupe in /llms-full.txt, multi-heading/prose-link citations & normalizeMetadata sources SSRF guard", { timeout: 15000 }, async (t) => {
+  // 1) htmlToMarkdown must NOT convert escaped &lt;a&gt; text into active Markdown links or strip <meta> inside <code>
+  const escapedLinkMd = htmlToMarkdown(
+    '<p>Przykład: &lt;a href="https://evil.example/phish"&gt;kliknij&lt;/a&gt;</p>',
+  );
+  assert.doesNotMatch(escapedLinkMd, /\[kliknij\]\(https:\/\/evil\.example\/phish\)/);
+  assert.equal(escapedLinkMd, 'Przykład: <a href="https://evil.example/phish">kliknij</a>');
+
+  const codeTagMd = htmlToMarkdown(
+    '<p>Użyj <code>&lt;meta name="robots"&gt;</code> oraz <strong><code>&lt;link rel="canonical"&gt;</code></strong> w nagłówku.</p>',
+  );
+  assert.equal(
+    codeTagMd,
+    'Użyj `<meta name="robots">` oraz **`<link rel="canonical">`** w nagłówku.',
+  );
+
+  // Bare top-level HTML outside <p> still converts cleanly alongside stashed blocks
+  const mixedMd = htmlToMarkdown('<p>Akapit 1</p><div><strong>Wstęp</strong> i <a href="/o-projekcie">opis</a></div>');
+  assert.match(mixedMd, /Akapit 1/);
+  assert.match(mixedMd, /\*\*Wstęp\*\* i \[opis\]\(https:\/\/swiadek-dziejow\.pl\/o-projekcie\)/);
+
+  // 2) extractArticleCitations: earlier prose heading containing "źródłach" must NOT hide terminal "Źródła i bibliografia"
+  const multiHeadingCitations = extractArticleCitations(
+    { metadata: {} },
+    [
+      "<h2>Mieszko pojawia się w źródłach</h2>",
+      "<p>Pierwszy historyczny władca Polan pojawia się u Widukinda.</p>",
+      "<h2>Źródła i bibliografia</h2>",
+      '<ul><li><a href="https://muzhp.pl/kalendarium/chrzest-mieszka-i">Muzeum Historii Polski, „Chrzest Mieszka I”</a></li><li>Polona, kronika Widukinda z Korbei</li></ul>',
+    ].join("\n"),
+  );
+  assert.deepEqual(multiHeadingCitations, [
+    "Muzeum Historii Polski, „Chrzest Mieszka I”",
+    "Polona, kronika Widukinda z Korbei",
+  ]);
+
+  // Terminal dedicated bibliography with <p> prose links (no <li>) extracts external https:// citations & skips internal links
+  const proseBibCitations = extractArticleCitations(
+    { metadata: {} },
+    [
+      "<h2>Źródła i bibliografia</h2>",
+      '<p>Opracowano na podstawie <a href="https://en.wikipedia.org/wiki/Marian_Rejewski">biografii Mariana Rejewskiego</a>, <a href="https://history.blog.gov.uk/enigma">archiwum rządowego UK</a> oraz <a href="https://swiadek-dziejow.pl/o-projekcie">strony projektu</a> i <a href="https://127.0.0.1/local">lokalnego linku</a>.</p>',
+    ].join("\n"),
+  );
+  assert.deepEqual(proseBibCitations, [
+    "biografii Mariana Rejewskiego – https://en.wikipedia.org/wiki/Marian_Rejewski",
+    "archiwum rządowego UK – https://history.blog.gov.uk/enigma",
+  ]);
+
+  // 3) Live integration: FAQ dedupe in /llms-full.txt + normalizeMetadata SSRF guard on disk-loaded metadata.sources
+  const { base } = await startInProcessCms(t, [
+    {
+      external_id: "faq-in-body",
+      source_key: "rev:1",
+      slug: "artykul-z-faq-w-tresci",
+      title: "Artykuł z FAQ w treści",
+      content_html: [
+        "<h2>Wstęp</h2><p>Tekst historyczny.</p>",
+        "<h2>Najczęściej zadawane pytania (FAQ)</h2>",
+        "<p><strong>Pytanie pierwsze?</strong> Odpowiedź pierwsza z treści.</p>",
+      ].join("\n"),
+      status: "published",
+      published_at: "2026-12-20T10:00:00Z",
+      metadata: {
+        faq: [{ question: "Pytanie pierwsze?", answer: "Odpowiedź pierwsza z metadanych." }],
+        sources: [
+          { title: "Wewnętrzny serwer", url: "https://127.0.0.1/secret" },
+          { title: "Muzeum Historii Polski", url: "https://muzhp.pl/artykul" },
+        ],
+      },
+    },
+  ]);
+
+  const fullMd = await (await fetch(`${base}/llms-full.txt`)).text();
+  const faqHeadingMatches = fullMd.match(/^####\s+.*FAQ/gm) || [];
+  assert.equal(faqHeadingMatches.length, 1, "Must not duplicate FAQ section when content_html already includes FAQ heading");
+  assert.doesNotMatch(fullMd, /#### Najczęstsze pytania \(FAQ\)/);
+  assert.doesNotMatch(fullMd, /Odpowiedź pierwsza z metadanych\./);
+  assert.match(fullMd, /Odpowiedź pierwsza z treści\./);
+  assert.doesNotMatch(fullMd, /127\.0\.0\.1/, "normalizeMetadata must strip private/local metadata.sources[].url");
+  assert.match(fullMd, /\[Muzeum Historii Polski\]\(https:\/\/muzhp\.pl\/artykul\)/);
+
+  const artHtml = await (await fetch(`${base}/artykuly-historyczne/artykul-z-faq-w-tresci`)).text();
+  const artNode = extractJsonLdNodes(artHtml).nodes.find((n) => n["@type"] === "Article");
+  assert.deepEqual(artNode.citation, [
+    "Wewnętrzny serwer",
+    "Muzeum Historii Polski – https://muzhp.pl/artykul",
+  ]);
 });

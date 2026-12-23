@@ -147,9 +147,15 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
       expect(tocTop).toBeLessThanOrEqual(110);
     }
 
-    // Verify VideoObject + Article + BreadcrumbList JSON-LD
+    // Verify VideoObject + Article + BreadcrumbList JSON-LD (supports both standalone scripts and consolidated @graph)
     const schemaTypes = await page.evaluate(() =>
-      Array.from(document.querySelectorAll('script[type="application/ld+json"]')).map((el) => JSON.parse(el.textContent)["@type"]),
+      Array.from(document.querySelectorAll('script[type="application/ld+json"]')).flatMap((el) => {
+        const parsed = JSON.parse(el.textContent);
+        if (Array.isArray(parsed["@graph"])) {
+          return parsed["@graph"].map((node) => node["@type"]).filter(Boolean);
+        }
+        return parsed["@type"] ? [parsed["@type"]] : [];
+      }),
     );
     expect(schemaTypes).toEqual(expect.arrayContaining(["Article", "BreadcrumbList", "VideoObject"]));
 
@@ -530,7 +536,7 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
     await assertMinHeight(".footer-col a");
 
     await page.goto("/artykuly-historyczne/pierwsza-stala-poczta-w-polsce-krakow-wieden-wenecja-1558-1562");
-    await assertMinHeight(".breadcrumbs a");
+    await assertMinHeight(".breadcrumbs a, .breadcrumb a");
     await assertMinHeight(".share-link");
     await assertMinHeight(".footer-col a");
   });
@@ -619,7 +625,9 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
     expect(sentU).not.toContain("#private");
     expect(sentR).toBe("https://external.example");
     expect(sentR).not.toContain("topsecret");
-    expect(rollups.some((p) => p.goal === "outbound_youtube_click" && p.placement === "article_head")).toBe(true);
+    await expect
+      .poll(() => rollups.some((p) => p.goal === "outbound_youtube_click" && p.placement === "article_head"))
+      .toBe(true);
 
     // New incomplete campaign (?utm_source=newsletter) must RESET stale utm_medium/utm_campaign (#37)
     await page.goto("/?utm_source=newsletter");
@@ -645,6 +653,9 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
     await expect
       .poll(() => rollups.filter((p) => p.goal === "outbound_youtube_click" && p.video_id === "YEE7k9hQVOI").length - rollupCountBefore)
       .toBe(5);
+    await expect
+      .poll(() => mumroGifs.slice(gifCountBefore).filter((u) => u.searchParams.get("goal") === "outbound_youtube_click").length)
+      .toBe(1);
     const newCtaGifs = mumroGifs.slice(gifCountBefore).filter((u) => u.searchParams.get("goal") === "outbound_youtube_click");
     expect(newCtaGifs).toHaveLength(1);
     expect(newCtaGifs[0].searchParams.get("us")).toBe("newsletter");
@@ -782,5 +793,122 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
     await page.goto("/o-projekcie");
     const aboutDesc = (await page.locator('meta[name="description"]').getAttribute("content")) || "";
     expect(aboutDesc.length).toBeLessThanOrEqual(160);
+  });
+
+  test("GEO & SEO: AI-ready robots.txt, static discovery links/JSON-LD @graph, dynamic /sitemap.xml & #41 server-filtered search", async ({ page, request }) => {
+    await blockExternalAnalyticsInE2E(page);
+
+    // 1) AI-ready robots.txt
+    const robotsResp = await request.get("/robots.txt");
+    expect(robotsResp.status()).toBe(200);
+    const robotsTxt = await robotsResp.text();
+    expect(robotsTxt).toContain("Sitemap: https://swiadek-dziejow.pl/sitemap.xml");
+    expect(robotsTxt).toContain("Disallow: /api/");
+    expect(robotsTxt).toContain("Disallow: /deploy-manifest.json");
+    expect(robotsTxt).toContain("https://swiadek-dziejow.pl/llms.txt");
+    expect(robotsTxt).toContain("https://swiadek-dziejow.pl/llms-full.txt");
+    for (const bot of [
+      "OAI-SearchBot",
+      "ChatGPT-User",
+      "GPTBot",
+      "PerplexityBot",
+      "Perplexity-User",
+      "Claude-SearchBot",
+      "Claude-User",
+      "ClaudeBot",
+      "Google-Extended",
+      "Applebot-Extended",
+      "Googlebot",
+      "Bingbot",
+    ]) {
+      expect(robotsTxt, `Missing ${bot} in robots.txt`).toContain(`User-agent: ${bot}`);
+    }
+    expect(robotsTxt).not.toMatch(/Disallow:\s*\/_(?:next|astro)/i);
+
+    // 2) Dynamic /sitemap.xml proxied to CMS by dev-server.js
+    const smResp = await request.get("/sitemap.xml");
+    expect(smResp.status()).toBe(200);
+    const smXml = await smResp.text();
+    expect(smXml).toContain("<sitemapindex");
+    expect(smXml).toContain("/sitemap-pages.xml");
+    expect(smXml).toContain("/artykuly-historyczne/sitemap.xml");
+
+    // 3) Static HTML discovery links (llms.txt + RSS), twitter:image:alt, and unified JSON-LD @id cross-links
+    for (const route of ["/", "/o-projekcie", "/warsztat-historyczny"]) {
+      await page.goto(route);
+      const geoMeta = await page.evaluate(() => {
+        const llmsLink = document.querySelector('link[rel="alternate"][type="text/markdown"]')?.getAttribute("href") || "";
+        const rssLink = document.querySelector('link[rel="alternate"][type="application/rss+xml"]')?.getAttribute("href") || "";
+        const twAlt = document.querySelector('meta[name="twitter:image:alt"]')?.getAttribute("content") || "";
+        const graphs = Array.from(document.querySelectorAll('script[type="application/ld+json"]')).flatMap((el) => {
+          const parsed = JSON.parse(el.textContent);
+          return Array.isArray(parsed["@graph"]) ? parsed["@graph"] : [parsed];
+        });
+        return { llmsLink, rssLink, twAlt, graphs };
+      });
+      expect(geoMeta.llmsLink, `Missing llms.txt alternate link on ${route}`).toBe("https://swiadek-dziejow.pl/llms.txt");
+      expect(geoMeta.rssLink, `Missing RSS alternate link on ${route}`).toBe("/artykuly-historyczne/feed.xml");
+      expect(geoMeta.twAlt.length, `Missing twitter:image:alt on ${route}`).toBeGreaterThan(10);
+
+      const org = geoMeta.graphs.find((n) => n["@type"] === "Organization");
+      expect(org?.["@id"]).toBe("https://swiadek-dziejow.pl/#organization");
+      expect(org?.publishingPrinciples).toBe("https://swiadek-dziejow.pl/o-projekcie#zrodla");
+      expect(org?.logo?.width).toBe(1200);
+      expect(org?.logo?.height).toBe(630);
+      expect(Array.isArray(org?.knowsAbout) && org.knowsAbout.length >= 4).toBe(true);
+
+      if (route === "/") {
+        const webPage = geoMeta.graphs.find((n) => n["@type"] === "WebPage");
+        expect(webPage?.speakable?.["@type"]).toBe("SpeakableSpecification");
+        const videos = geoMeta.graphs.filter((n) => n["@type"] === "VideoObject");
+        expect(videos.length).toBeGreaterThanOrEqual(3);
+        for (const v of videos) {
+          expect(v.publisher?.["@id"]).toBe("https://swiadek-dziejow.pl/#organization");
+          expect(v.mainEntityOfPage?.["@id"]).toBe("https://swiadek-dziejow.pl/#webpage");
+        }
+      } else if (route === "/o-projekcie") {
+        const about = geoMeta.graphs.find((n) => n["@type"] === "AboutPage");
+        expect(about?.isPartOf?.["@id"]).toBe("https://swiadek-dziejow.pl/#website");
+      } else if (route === "/warsztat-historyczny") {
+        const lr = geoMeta.graphs.find((n) => n["@type"] === "LearningResource");
+        expect(lr?.publisher?.["@id"]).toBe("https://swiadek-dziejow.pl/#organization");
+      }
+    }
+
+    // 4) #41 server-filtered search: editing #articleSearch must NOT hide server-filtered cards to 0; submitting searches full catalog
+    await page.goto("/artykuly-historyczne?q=Kambodza");
+    await expect(page.locator(".articles-filter")).toHaveAttribute("data-server-filtered", "1");
+    await expect(page.locator("[data-article-item]")).toHaveCount(1);
+    await page.locator("#articleSearch").fill("Piast");
+    await expect(page.locator("[data-article-item]:visible")).toHaveCount(1);
+    await expect(page.locator("#filterStatus")).toContainText("Szukaj");
+    await expect(page.locator("#filterStatus")).not.toContainText("Pasujące artykuły: 0");
+    await Promise.all([page.waitForURL(/\/artykuly-historyczne\?q=Piast/), page.locator(".filter-submit").click()]);
+    await expect(page.locator("#filterStatus")).toContainText("Znaleziono wpisów: 1");
+    await expect(page.locator("[data-article-item]").first()).toContainText("Piastów");
+
+    // Also test zero-hit server-filtered query (?q=Mikolaj on seeded dataset) -> type "Piast" -> submit gets results
+    await page.goto("/artykuly-historyczne?q=Mikolaj");
+    await expect(page.locator(".articles-filter")).toHaveAttribute("data-server-filtered", "1");
+    await page.locator("#articleSearch").fill("Piast");
+    await expect(page.locator("#filterStatus")).toContainText("Szukaj");
+    await Promise.all([page.waitForURL(/\/artykuly-historyczne\?q=Piast/), page.locator(".filter-submit").click()]);
+    await expect(page.locator("#filterStatus")).toContainText("Znaleziono wpisów: 1");
+    await expect(page.locator("[data-article-item]").first()).toContainText("Piastów");
+  });
+
+  test("GEO discovery: dynamic /llms.txt & /llms-full.txt Markdown endpoints", async ({ request }) => {
+    for (const endpoint of ["/llms.txt", "/llms-full.txt"]) {
+      const resp = await request.get(endpoint);
+      expect(resp.status(), `${endpoint} must return 200`).toBe(200);
+      expect(resp.headers()["content-type"] || "").toMatch(/^text\/markdown\b/i);
+      expect(resp.headers()["x-robots-tag"] || "").not.toMatch(/noindex/i);
+      const body = await resp.text();
+      expect(body.startsWith("# Świadek Dziejów")).toBe(true);
+      expect(body).toContain("https://swiadek-dziejow.pl/o-projekcie#zrodla");
+      expect(body).toContain("https://swiadek-dziejow.pl/artykuly-historyczne/pol-pot-i-kambodza");
+      expect(body).not.toMatch(/<script\b/i);
+      expect(body.toLowerCase()).not.toContain("partystage");
+    }
   });
 });

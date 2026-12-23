@@ -39,6 +39,25 @@ function assert(cond, msg) {
   if (!cond) throw new Error(msg);
 }
 
+function collectJsonLdNodes(parsed, out = []) {
+  if (!parsed || typeof parsed !== "object") return out;
+  if (Array.isArray(parsed)) {
+    for (const item of parsed) collectJsonLdNodes(item, out);
+    return out;
+  }
+  out.push(parsed);
+  if (Array.isArray(parsed["@graph"])) {
+    collectJsonLdNodes(parsed["@graph"], out);
+  }
+  return out;
+}
+
+function extractArticleCardHrefs(html) {
+  return [...html.matchAll(/<a\b[^>]*\bhref="(\/artykuly-historyczne\/[^"?#]+)"[^>]*\bdata-article-item\b/g)]
+    .map((m) => m[1])
+    .sort();
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const base = opts.baseUrl;
@@ -102,6 +121,12 @@ async function main() {
       const html = await resp.text();
       assert(html.includes("noindex"), `Missing noindex on ${missing}`);
       assert(!html.includes('rel="canonical"'), `404 page ${missing} must not include canonical`);
+      if (missing === "/artykuly-historyczne/nie-istnieje-smoke-404") {
+        const robotsHdr = (resp.headers.get("x-robots-tag") || "").toLowerCase();
+        const ccHdr = (resp.headers.get("cache-control") || "").toLowerCase();
+        assert(robotsHdr.includes("noindex"), `Missing X-Robots-Tag: noindex on ${missing} (got "${robotsHdr}")`);
+        assert(ccHdr.includes("no-store"), `Missing Cache-Control: no-store on ${missing} (got "${ccHdr}")`);
+      }
     });
   }
 
@@ -144,12 +169,16 @@ async function main() {
     assert(rssResp.status === 200, `feed.xml returned ${rssResp.status}`);
     const rss = await rssResp.text();
     assert(rss.includes("<rss"), "Invalid RSS XML");
+    assert(rss.includes("xmlns:atom"), "RSS feed.xml missing xmlns:atom");
+    assert(rss.includes("<atom:link") && rss.includes('rel="self"'), 'RSS feed.xml missing <atom:link rel="self">');
+    assert(rss.includes("<lastBuildDate>"), "RSS feed.xml missing <lastBuildDate>");
 
     const smIndexResp = await fetch(`${base}/sitemap.xml`, { redirect: "manual" });
     assert(smIndexResp.status === 200, `Expected 200 on /sitemap.xml, got ${smIndexResp.status}`);
     const smIndex = await smIndexResp.text();
     assert(
-      smIndex.includes("sitemap-pages.xml") &&
+      smIndex.includes("<sitemapindex") &&
+        smIndex.includes("sitemap-pages.xml") &&
         smIndex.includes("/historia-polski/sitemap-historia-polski.xml") &&
         smIndex.includes("/historia-technologii/sitemap.xml") &&
         smIndex.includes("/artykuly-historyczne/sitemap.xml"),
@@ -166,10 +195,88 @@ async function main() {
     const smArticles = await smArticlesResp.text();
     assert(smArticles.includes("<urlset"), "Invalid articles sitemap.xml");
 
+    const rootArticlesLastmod =
+      smIndex.match(
+        /<sitemap>[\s\S]*?<loc>[^<]*\/artykuly-historyczne\/sitemap\.xml<\/loc>[\s\S]*?<lastmod>([^<]+)<\/lastmod>[\s\S]*?<\/sitemap>/i,
+      )?.[1]?.trim() || "";
+    const articleLastmods = [...smArticles.matchAll(/<lastmod>([^<]+)<\/lastmod>/gi)]
+      .map((m) => m[1].trim())
+      .filter(Boolean)
+      .sort();
+    const latestArticlesLastmod = articleLastmods.at(-1) || "";
+    if (latestArticlesLastmod) {
+      assert(
+        rootArticlesLastmod === latestArticlesLastmod ||
+          rootArticlesLastmod.slice(0, 10) === latestArticlesLastmod.slice(0, 10),
+        `Root /sitemap.xml articles <lastmod> (${rootArticlesLastmod}) does not match latest /artykuly-historyczne/sitemap.xml date (${latestArticlesLastmod})`,
+      );
+    }
+
     const robotsResp = await fetch(`${base}/robots.txt`, { redirect: "manual" });
     assert(robotsResp.status === 200, `Expected 200 on /robots.txt, got ${robotsResp.status}`);
     const robots = await robotsResp.text();
-    assert(robots.includes("Sitemap: https://swiadek-dziejow.pl/sitemap.xml"), "Invalid robots.txt");
+    assert(robots.includes("Sitemap: https://swiadek-dziejow.pl/sitemap.xml"), "Invalid robots.txt (missing Sitemap)");
+    for (const bot of ["OAI-SearchBot", "PerplexityBot", "ClaudeBot"]) {
+      assert(robots.includes(bot), `robots.txt missing AI crawler directive for ${bot}`);
+    }
+  });
+
+  for (const llmsRoute of ["/llms.txt", "/llms-full.txt"]) {
+    await check(`GEO ${llmsRoute} -> 200 + text/markdown + canonical content`, async () => {
+      const resp = await fetch(`${base}${llmsRoute}`, { redirect: "manual" });
+      assert(resp.status === 200, `Expected 200 on ${llmsRoute}, got ${resp.status}`);
+      const ct = (resp.headers.get("content-type") || "").toLowerCase();
+      assert(ct.startsWith("text/markdown"), `Expected Content-Type text/markdown on ${llmsRoute}, got "${ct}"`);
+      assert(
+        resp.headers.get("x-content-type-options") === "nosniff",
+        `Missing X-Content-Type-Options: nosniff on ${llmsRoute}`,
+      );
+      const robotsHdr = resp.headers.get("x-robots-tag") || "";
+      assert(!/\bnoindex\b/i.test(robotsHdr), `${llmsRoute} must not send X-Robots-Tag: noindex`);
+      const text = await resp.text();
+      assert(text.trimStart().startsWith("# Świadek Dziejów"), `${llmsRoute} must start with "# Świadek Dziejów"`);
+      assert(!/<script\b/i.test(text), `${llmsRoute} must not contain raw <script> tags`);
+      for (const expectedFragment of [
+        "https://swiadek-dziejow.pl",
+        "/historia-polski/",
+        "/historia-technologii",
+        "atlas.swiadek-dziejow.pl",
+        "/artykuly-historyczne",
+      ]) {
+        assert(text.includes(expectedFragment), `${llmsRoute} missing core reference: ${expectedFragment}`);
+      }
+      if (firstSlug) {
+        assert(text.includes(firstSlug), `${llmsRoute} missing live article slug: ${firstSlug}`);
+      }
+    });
+  }
+
+  await check("Article search Polish diacritic folding parity (#41: Mikolaj === Mikołaj)", async () => {
+    const [asciiResp, diacriticResp] = await Promise.all([
+      fetch(`${base}/artykuly-historyczne?q=Mikolaj`, { redirect: "manual" }),
+      fetch(`${base}/artykuly-historyczne?q=${encodeURIComponent("Mikołaj")}`, { redirect: "manual" }),
+    ]);
+    assert(asciiResp.status === 200, `Expected 200 on ?q=Mikolaj, got ${asciiResp.status}`);
+    assert(diacriticResp.status === 200, `Expected 200 on ?q=Mikołaj, got ${diacriticResp.status}`);
+    const asciiSlugs = extractArticleCardHrefs(await asciiResp.text());
+    const diacriticSlugs = extractArticleCardHrefs(await diacriticResp.text());
+    assert(
+      JSON.stringify(asciiSlugs) === JSON.stringify(diacriticSlugs),
+      `?q=Mikolaj (${asciiSlugs.length}) differs from ?q=Mikołaj (${diacriticSlugs.length})`,
+    );
+
+    const [piastAsciiResp, piastDiacriticResp] = await Promise.all([
+      fetch(`${base}/artykuly-historyczne?q=Piastow`, { redirect: "manual" }),
+      fetch(`${base}/artykuly-historyczne?q=${encodeURIComponent("Piastów")}`, { redirect: "manual" }),
+    ]);
+    assert(piastAsciiResp.status === 200 && piastDiacriticResp.status === 200, "Piastow/Piastów search did not return 200");
+    const piastAsciiSlugs = extractArticleCardHrefs(await piastAsciiResp.text());
+    const piastDiacriticSlugs = extractArticleCardHrefs(await piastDiacriticResp.text());
+    assert(piastAsciiSlugs.length > 0, "Expected at least one result for ?q=Piastow");
+    assert(
+      JSON.stringify(piastAsciiSlugs) === JSON.stringify(piastDiacriticSlugs),
+      `?q=Piastow (${piastAsciiSlugs.length}) differs from ?q=Piastów (${piastDiacriticSlugs.length})`,
+    );
   });
 
   await check("Static Historia Technologii /historia-technologii/sitemap.xml -> 200 + <urlset>", async () => {
@@ -183,7 +290,7 @@ async function main() {
   });
 
   if (firstSlug) {
-    await check(`Public article /artykuly-historyczne/${firstSlug} + CSP hash + JSON-LD`, async () => {
+    await check(`Public article /artykuly-historyczne/${firstSlug} + CSP hash + unified @graph JSON-LD`, async () => {
       const resp = await fetch(`${base}/artykuly-historyczne/${encodeURIComponent(firstSlug)}`);
       assert(resp.status === 200, `Article returned ${resp.status}`);
       const html = await resp.text();
@@ -191,8 +298,31 @@ async function main() {
       const inlineScript = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)?.[1] || "";
       const hash = createHash("sha256").update(inlineScript).digest("base64");
       assert(csp.includes(`'sha256-${hash}'`), "CSP script-src does not match inline PAGE_SCRIPT SHA-256 hash");
-      assert(html.includes('"@type":"Article"'), "Missing Article JSON-LD");
-      assert(html.includes('"@type":"BreadcrumbList"'), "Missing BreadcrumbList JSON-LD");
+
+      const jsonLdMatches = [...html.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)];
+      assert(jsonLdMatches.length === 1, `Expected unified single JSON-LD @graph script on article, found ${jsonLdMatches.length}`);
+      const parsed = JSON.parse(jsonLdMatches[0][1]);
+      assert(Array.isArray(parsed["@graph"]), "Article JSON-LD must use unified @graph array");
+      const nodes = collectJsonLdNodes(parsed);
+      const hasType = (node, t) => node && (node["@type"] === t || (Array.isArray(node["@type"]) && node["@type"].includes(t)));
+      const articleNode = nodes.find((n) => hasType(n, "Article"));
+      const breadcrumbNode = nodes.find((n) => hasType(n, "BreadcrumbList"));
+      const orgNode = nodes.find((n) => hasType(n, "Organization"));
+      assert(articleNode, "Missing Article node in @graph JSON-LD");
+      assert(
+        typeof articleNode.wordCount === "number" && articleNode.wordCount > 0,
+        `Article JSON-LD missing positive wordCount (got ${articleNode.wordCount})`,
+      );
+      assert(
+        typeof articleNode.articleSection === "string" && articleNode.articleSection.trim().length > 0,
+        "Article JSON-LD missing articleSection",
+      );
+      assert(articleNode.isAccessibleForFree === true, "Article JSON-LD missing isAccessibleForFree: true");
+      assert(breadcrumbNode, "Missing BreadcrumbList node in @graph JSON-LD");
+      assert(
+        orgNode && typeof orgNode.publishingPrinciples === "string" && orgNode.publishingPrinciples.trim().length > 0,
+        "Organization JSON-LD missing publishingPrinciples",
+      );
     });
   }
 

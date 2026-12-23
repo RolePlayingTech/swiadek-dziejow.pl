@@ -5,7 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { parseGoalSetFromAnalyticsJs, parseGoalSetFromServer } from "./check-harness.mjs";
+import {
+  extractIfBlocks,
+  parseGoalSetFromAnalyticsJs,
+  parseGoalSetFromServer,
+  parseRobotsTxtGroups,
+} from "./check-harness.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -486,6 +491,7 @@ exit 0
     location ~ ^/api/v[0-9]{1,2}/test$ {
         limit_req zone=test burst=5;
         proxy_pass http://127.0.0.1:3004;
+        proxy_http_version 1.1;
         include /etc/nginx/snippets/swiadek-proxy-hide-sec.conf;
     }
 }\n`;
@@ -567,6 +573,8 @@ exit 0
       ",",
     ),
   );
+  const gpc = navigator.globalPrivacyControl === true;
+  return { GOALS, gpc };
 })();\n`;
     const multilineArrayJs = `const GOALS = new Set(
   [
@@ -810,5 +818,325 @@ exit "$rc"
       res.stdout.includes("https://github.com/RolePlayingTech/swiadek-dziejow.pl.git email ops@example.com"),
       "Normal URLs and later emails must remain uncorrupted",
     );
+  });
+
+  test("check-harness.mjs v1.3.0 enforces SEO/GEO, Nginx<->dev<->CMS parity, asset ?v=, goal budget, legacy files & OAuth secrets", async () => {
+    // Unit assertions for new helpers
+    const parsedRobots = parseRobotsTxtGroups(
+      "User-agent: *\nAllow: /\nDisallow: /api/\n\nUser-agent: OAI-SearchBot\nUser-agent: PerplexityBot\nAllow: /\nDisallow: /api/\n",
+    );
+    assert.equal(parsedRobots.length, 2);
+    assert.deepEqual(parsedRobots[1].agents, ["OAI-SearchBot", "PerplexityBot"]);
+
+    const extractedIfs = extractIfBlocks('if ($uri ~ ^/v[0-9]{1,2}/a) { add_header X-Bad 1; } return 200;');
+    assert.equal(extractedIfs.length, 1);
+    assert.match(extractedIfs[0], /add_header X-Bad 1/);
+
+    const sb = await createSandbox();
+    try {
+      await fs.mkdir(path.join(sb.authorDir, "html/assets"), { recursive: true });
+      await fs.mkdir(path.join(sb.authorDir, "tests/e2e"), { recursive: true });
+
+      const v13Spec = {
+        version: "1.3.0",
+        project: "swiadek-dziejow",
+        partystage_integration: { status: "HOLD" },
+        analytics: { mumro_goal_budget: 3, reserved_goals: ["outbound_partystage_click"] },
+        seo_geo: {
+          canonical_origin: "https://swiadek-dziejow.pl",
+          required_ai_crawlers: ["OAI-SearchBot", "PerplexityBot", "ClaudeBot", "GPTBot", "Google-Extended"],
+          required_cms_discovery_routes: ["/sitemap.xml", "/llms.txt", "/llms-full.txt"],
+          required_static_pages: ["html/index.html", "html/o-projekcie.html", "html/warsztat-historyczny.html"],
+        },
+        required_docs: ["AGENTS.md"],
+        required_scripts: ["dev-server.js", "scripts/check-harness.mjs", "tests/e2e/portal.spec.mjs"],
+        required_configs: [
+          "deploy/nginx/swiadek-dziejow.pl.conf",
+          "deploy/nginx/atlas.swiadek-dziejow.pl.conf",
+          "deploy/nginx/snippets/swiadek-security-headers.conf",
+          "deploy/nginx/snippets/swiadek-proxy-hide-sec.conf",
+          "deploy/nginx/snippets/swiadek-static-csp.conf",
+          "deploy/systemd/swiadek-dziejow-articles.service",
+          "articles-cms/fixtures/articles.seed.json",
+          "html/robots.txt",
+          "html/sitemap-pages.xml",
+        ],
+      };
+
+      const validNginxV13 = `server {
+    listen 443 ssl http2;
+    gzip_types text/plain text/markdown text/css;
+    include /etc/nginx/snippets/swiadek-security-headers.conf;
+    location = /robots.txt {
+        include /etc/nginx/snippets/swiadek-security-headers.conf;
+        add_header Cache-Control "public, max-age=3600" always;
+        try_files $uri =404;
+    }
+    location = /sitemap-pages.xml {
+        include /etc/nginx/snippets/swiadek-security-headers.conf;
+        add_header Cache-Control "public, max-age=3600" always;
+        try_files $uri =404;
+    }
+    location = /sitemap.xml {
+        include /etc/nginx/snippets/swiadek-security-headers.conf;
+        proxy_pass http://127.0.0.1:3004/sitemap.xml;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        include /etc/nginx/snippets/swiadek-proxy-hide-sec.conf;
+    }
+    location = /llms.txt {
+        include /etc/nginx/snippets/swiadek-security-headers.conf;
+        proxy_pass http://127.0.0.1:3004/llms.txt;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        include /etc/nginx/snippets/swiadek-proxy-hide-sec.conf;
+    }
+    location = /llms-full.txt {
+        include /etc/nginx/snippets/swiadek-security-headers.conf;
+        proxy_pass http://127.0.0.1:3004/llms-full.txt;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        include /etc/nginx/snippets/swiadek-proxy-hide-sec.conf;
+    }
+    location / { try_files $uri =404; }
+}\n`;
+
+      const validCsp = `add_header Content-Security-Policy "default-src 'self'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'; object-src 'none'" always;\n`;
+      const validRobots = [
+        "User-agent: *",
+        "Allow: /",
+        "Disallow: /api/",
+        "",
+        "User-agent: OAI-SearchBot",
+        "User-agent: PerplexityBot",
+        "User-agent: ClaudeBot",
+        "User-agent: GPTBot",
+        "User-agent: Google-Extended",
+        "Allow: /",
+        "Disallow: /api/",
+        "",
+        "Sitemap: https://swiadek-dziejow.pl/sitemap.xml",
+      ].join("\n") + "\n";
+
+      const validSitemapPages = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://swiadek-dziejow.pl/</loc><lastmod>2026-12-23</lastmod></url>
+  <url><loc>https://swiadek-dziejow.pl/o-projekcie</loc><lastmod>2026-12-23</lastmod></url>
+</urlset>\n`;
+
+      const makeStaticPage = (canonical, extraJsonLd, includeTwitterAlt) => `<!doctype html>
+<html lang="pl">
+<head>
+  <meta name="description" content="Krótki opis strony testowej dla harnessu v1.3.0.">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  <link rel="canonical" href="${canonical}">
+  ${includeTwitterAlt ? '<meta name="twitter:image:alt" content="Ilustracja">' : ""}
+  <link rel="alternate" type="text/markdown" title="llms" href="https://swiadek-dziejow.pl/llms.txt">
+  <link rel="alternate" type="application/rss+xml" title="RSS" href="/artykuly-historyczne/feed.xml">
+  <script type="application/ld+json">${JSON.stringify(extraJsonLd)}</script>
+  <script defer src="/assets/sd-analytics.js?v=20261222"></script>
+</head>
+<body><a href="/o-projekcie#prywatnosc">Prywatność</a></body>
+</html>\n`;
+
+      const indexJsonLd = {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://swiadek-dziejow.pl/#organization",
+            name: "Świadek Dziejów",
+            publishingPrinciples: "https://swiadek-dziejow.pl/o-projekcie#zrodla",
+          },
+        ],
+      };
+      const simpleJsonLd = { "@context": "https://schema.org", "@type": "WebPage", name: "Test" };
+
+      const validDevServer = `if (pathname === "/sitemap.xml" || pathname === "/llms.txt" || pathname === "/llms-full.txt") proxyToCms(req, res);\n`;
+      const validServerJs = `const ALLOWED_ANALYTICS_GOALS = new Set(["goal_a", "goal_b"]);
+const scriptTag = '<script defer src="/assets/sd-analytics.js?v=20261222"></script>';
+if (pathname === "/sitemap.xml" || pathname === "/llms.txt" || pathname === "/llms-full.txt") {}
+`;
+      const validAnalyticsJs = `const GOALS = new Set("goal_a,goal_b".split(","));
+const gpc = navigator.globalPrivacyControl === true;
+`;
+      const validLlmsCatalog = `export const PORTAL = { name: "Świadek Dziejów" };\n`;
+
+      await fs.writeFile(path.join(sb.authorDir, ".harness/spec.json"), JSON.stringify(v13Spec, null, 2));
+      await fs.writeFile(path.join(sb.authorDir, "deploy/nginx/swiadek-dziejow.pl.conf"), validNginxV13);
+      await fs.writeFile(path.join(sb.authorDir, "deploy/nginx/snippets/swiadek-static-csp.conf"), validCsp);
+      await fs.writeFile(path.join(sb.authorDir, "html/robots.txt"), validRobots);
+      await fs.writeFile(path.join(sb.authorDir, "html/sitemap-pages.xml"), validSitemapPages);
+      await fs.writeFile(
+        path.join(sb.authorDir, "html/index.html"),
+        makeStaticPage("https://swiadek-dziejow.pl/", indexJsonLd, true),
+      );
+      await fs.writeFile(
+        path.join(sb.authorDir, "html/o-projekcie.html"),
+        makeStaticPage("https://swiadek-dziejow.pl/o-projekcie", simpleJsonLd, true),
+      );
+      await fs.writeFile(
+        path.join(sb.authorDir, "html/warsztat-historyczny.html"),
+        makeStaticPage("https://swiadek-dziejow.pl/warsztat-historyczny", simpleJsonLd, false),
+      );
+      await fs.writeFile(path.join(sb.authorDir, "dev-server.js"), validDevServer);
+      await fs.writeFile(path.join(sb.authorDir, "tests/e2e/portal.spec.mjs"), "// e2e\n");
+      await fs.writeFile(path.join(sb.authorDir, "articles-cms/server.js"), validServerJs);
+      await fs.writeFile(path.join(sb.authorDir, "articles-cms/llms-catalog.js"), validLlmsCatalog);
+      await fs.writeFile(path.join(sb.authorDir, "html/assets/sd-analytics.js"), validAnalyticsJs);
+      execFileSync("git", ["add", "-A"], { cwd: sb.authorDir });
+
+      const runCheck = () =>
+        spawnSync(process.execPath, [path.join(sb.authorDir, "scripts/check-harness.mjs")], {
+          cwd: sb.authorDir,
+          encoding: "utf8",
+        });
+
+      const basePass = runCheck();
+      assert.equal(basePass.status, 0, `Expected v1.3.0 baseline to pass, stderr: ${basePass.stderr}`);
+
+      // 1) Missing text/markdown in gzip_types -> FAIL
+      await fs.writeFile(
+        path.join(sb.authorDir, "deploy/nginx/swiadek-dziejow.pl.conf"),
+        validNginxV13.replace("text/markdown ", ""),
+      );
+      let res = runCheck();
+      assert.notEqual(res.status, 0);
+      assert.match(res.stderr, /text\/markdown in gzip_types/);
+
+      // 2) add_header inside if (...) block without security headers -> FAIL
+      await fs.writeFile(
+        path.join(sb.authorDir, "deploy/nginx/swiadek-dziejow.pl.conf"),
+        validNginxV13.replace("try_files $uri =404;", "if ($arg_x) { add_header X-Foo 1; }\n        try_files $uri =404;"),
+      );
+      res = runCheck();
+      assert.notEqual(res.status, 0);
+      assert.match(res.stderr, /add_header inside an if/);
+
+      // 3) Connection "upgrade" on HTTP-only Node upstream -> FAIL
+      await fs.writeFile(
+        path.join(sb.authorDir, "deploy/nginx/swiadek-dziejow.pl.conf"),
+        validNginxV13.replace('proxy_set_header Connection "";', 'proxy_set_header Connection "upgrade";'),
+      );
+      res = runCheck();
+      assert.notEqual(res.status, 0);
+      assert.match(res.stderr, /Upgrade\/Connection 'upgrade'/);
+      await fs.writeFile(path.join(sb.authorDir, "deploy/nginx/swiadek-dziejow.pl.conf"), validNginxV13);
+
+      // 4) dev-server.js missing /llms.txt proxy parity -> FAIL
+      await fs.writeFile(path.join(sb.authorDir, "dev-server.js"), validDevServer.replace('"/llms.txt"', '"/other"'));
+      res = runCheck();
+      assert.notEqual(res.status, 0);
+      assert.match(res.stderr, /dev-server\.js must proxy CMS discovery route "\/llms\.txt"/);
+      await fs.writeFile(path.join(sb.authorDir, "dev-server.js"), validDevServer);
+
+      // 5) sd-analytics.js ?v= drift -> FAIL
+      await fs.writeFile(
+        path.join(sb.authorDir, "articles-cms/server.js"),
+        validServerJs.replace("?v=20261222", "?v=20261201"),
+      );
+      res = runCheck();
+      assert.notEqual(res.status, 0);
+      assert.match(res.stderr, /sd-analytics\.js \?v= version mismatch/);
+
+      // 6) Broken local /assets/... reference -> FAIL
+      await fs.writeFile(
+        path.join(sb.authorDir, "articles-cms/server.js"),
+        `${validServerJs}const broken = "/assets/does-not-exist.webp";\n`,
+      );
+      res = runCheck();
+      assert.notEqual(res.status, 0);
+      assert.match(res.stderr, /Broken local asset reference/);
+      await fs.writeFile(path.join(sb.authorDir, "articles-cms/server.js"), validServerJs);
+
+      // 7) Goal budget exceeded (> 3 in test spec) -> FAIL
+      const overBudgetGoals = "goal_a,goal_b,goal_c,goal_d";
+      await fs.writeFile(
+        path.join(sb.authorDir, "articles-cms/server.js"),
+        validServerJs.replace('["goal_a", "goal_b"]', '["goal_a", "goal_b", "goal_c", "goal_d"]'),
+      );
+      await fs.writeFile(
+        path.join(sb.authorDir, "html/assets/sd-analytics.js"),
+        validAnalyticsJs.replace("goal_a,goal_b", overBudgetGoals),
+      );
+      res = runCheck();
+      assert.notEqual(res.status, 0);
+      assert.match(res.stderr, /exceeds spec\.analytics\.mumro_goal_budget/);
+      await fs.writeFile(path.join(sb.authorDir, "articles-cms/server.js"), validServerJs);
+      await fs.writeFile(path.join(sb.authorDir, "html/assets/sd-analytics.js"), validAnalyticsJs);
+
+      // 8) robots.txt disallowing /_next/ -> FAIL
+      await fs.writeFile(path.join(sb.authorDir, "html/robots.txt"), `${validRobots}Disallow: /_next/\n`);
+      res = runCheck();
+      assert.notEqual(res.status, 0);
+      assert.match(res.stderr, /must not disallow static bundle assets/);
+      await fs.writeFile(path.join(sb.authorDir, "html/robots.txt"), validRobots);
+
+      // 9) Static HTML missing publishingPrinciples on index.html #organization -> FAIL
+      const badOrgLd = {
+        "@context": "https://schema.org",
+        "@graph": [{ "@type": "Organization", "@id": "https://swiadek-dziejow.pl/#organization", name: "SD" }],
+      };
+      await fs.writeFile(
+        path.join(sb.authorDir, "html/index.html"),
+        makeStaticPage("https://swiadek-dziejow.pl/", badOrgLd, true),
+      );
+      res = runCheck();
+      assert.notEqual(res.status, 0);
+      assert.match(res.stderr, /must include publishingPrinciples/);
+      await fs.writeFile(
+        path.join(sb.authorDir, "html/index.html"),
+        makeStaticPage("https://swiadek-dziejow.pl/", indexJsonLd, true),
+      );
+
+      // 10) sitemap-pages.xml containing .html alias -> FAIL
+      await fs.writeFile(
+        path.join(sb.authorDir, "html/sitemap-pages.xml"),
+        validSitemapPages.replace("/o-projekcie", "/o-projekcie.html"),
+      );
+      res = runCheck();
+      assert.notEqual(res.status, 0);
+      assert.match(res.stderr, /must not contain \.html alias/);
+      await fs.writeFile(path.join(sb.authorDir, "html/sitemap-pages.xml"), validSitemapPages);
+
+      // 11) PartyStage HOLD violation in articles-cms/llms-catalog.js -> FAIL
+      await fs.writeFile(
+        path.join(sb.authorDir, "articles-cms/llms-catalog.js"),
+        'export const PORTAL = { promo: "https://partystage.pl/" };\n',
+      );
+      res = runCheck();
+      assert.notEqual(res.status, 0);
+      assert.match(res.stderr, /PartyStage HOLD violation: "articles-cms\/llms-catalog\.js"/);
+      await fs.writeFile(path.join(sb.authorDir, "articles-cms/llms-catalog.js"), validLlmsCatalog);
+
+      // 12) articles.seed.json with X-Amz- presigned URL -> FAIL
+      const origSeed = await fs.readFile(path.join(sb.authorDir, "articles-cms/fixtures/articles.seed.json"), "utf8");
+      await fs.writeFile(
+        path.join(sb.authorDir, "articles-cms/fixtures/articles.seed.json"),
+        JSON.stringify([{ id: "1", slug: "s", title: "T", img: "https://s3.example/x.jpg?X-Amz-Expires=300" }]),
+      );
+      res = runCheck();
+      assert.notEqual(res.status, 0);
+      assert.match(res.stderr, /X-Amz-/);
+      await fs.writeFile(path.join(sb.authorDir, "articles-cms/fixtures/articles.seed.json"), origSeed);
+
+      // 13) Google OAuth refresh token pattern (1//...) -> FAIL
+      const fakeOAuthRefresh = "1//" + "0".repeat(44);
+      await fs.writeFile(path.join(sb.authorDir, "AGENTS.md"), `# Agents\nTOKEN=${fakeOAuthRefresh}\n`);
+      res = runCheck();
+      assert.notEqual(res.status, 0);
+      assert.match(res.stderr, /Google OAuth refresh token/);
+      await fs.writeFile(path.join(sb.authorDir, "AGENTS.md"), "# Test Agents\n");
+
+      // 14) Forbidden legacy tracked file articles-cms/data/articles.json -> FAIL
+      await fs.mkdir(path.join(sb.authorDir, "articles-cms/data"), { recursive: true });
+      await fs.writeFile(path.join(sb.authorDir, "articles-cms/data/articles.json"), "[]\n");
+      execFileSync("git", ["add", "articles-cms/data/articles.json"], { cwd: sb.authorDir });
+      res = runCheck();
+      assert.notEqual(res.status, 0);
+      assert.match(res.stderr, /Forbidden legacy file tracked in Git/);
+    } finally {
+      await sb.cleanup();
+    }
   });
 }

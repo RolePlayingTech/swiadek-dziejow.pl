@@ -1,5 +1,25 @@
 # Handoff — raporty odbiorcze i szablon wykonania zadania
 
+## Raport odbiorczy Etapu 2A (scalone do `main`) i Etapu 2B (SEO/GEO + Harness v1.3.0) — 2026-12-23
+
+**Data / agent / zakres:** `2026-12-23` · Rój agentów Antigravity · `RolePlayingTech/swiadek-dziejow.pl` (bazowy `main` po Etapie 2A: `77fc16c7f6c6dd1a2da019ddaf2b1d77ed1e2c5d`; prace Etapu 2B zintegrowane na gałęzi `feat/seo-geo-harness-v1.3` przed finalnym scaleniem i produkcyjnym wdrożeniem `./scripts/deploy.sh --with-system`).
+
+### 1. Stan Etapu 2A (scalone do `origin/main` i zsynchronizowane lokalnie)
+1. **PR #49 (`fix/analytics-privacy-mobile-seo`)** — scalony jako `14c0ef38320d72f1d8ab704a036005afb0bdd107` (CI `2/2 PASS`): prywatność GPC/DNT, sanitizacja zapisanych UTM w `sd-analytics.js`, korekty mobilne i `axe-core`, przywrócony test `/historia-technologii/sitemap.xml` i obsługa trybu dev/prod w `smoke-test.mjs`.
+2. **PR #47 (`fix/cms-security-cache-mumro`)** — scalony jako `fe5067ec4a86fa67fe8698a69cb043e81f3df4c6` (CI `2/2 PASS`): ochrona Prototype Pollution, zaostrzony filtr SSRF (IPv4/IPv6), dynamiczny `/sitemap.xml`, kontrola `scheduled_at` cache + ETag/304, wyszukiwanie z polskimi znakami i poprawka UX `#41`, fallback miniatur YouTube, nagłówki `301`/`404` oraz synchronizacja `?v=20261222`.
+3. **PR #48 (`fix/harness-ops-docs-partystage-rfc`)** — scalony jako `77fc16c7f6c6dd1a2da019ddaf2b1d77ed1e2c5d` (CI `4/4 PASS` z bramką `Harness, Security & CMS Stress Tests` dla macierzy Node 20/22): izolacja grup systemd, utwardzenie DR/rollback/backup z redakcją URL-i z poświadczeniami, obsługa przejścia `usermod -aG swiadek-cms` w tej samej sesji (`deploy.sh`/`rollback.sh`), wieloliniowy parser `GOALS`, rozszerzone strażniki `HOLD` i `404`, pełna korekta dokumentacji i RFC PartyStage `HOLD`.
+4. **Higiena serwera przed wdrożeniem (wykonana `2026-12-23`)**: zajętość `/` obniżona z `87%` do `82%` (`+2.1 GB` wolnego), usunięta martwa jednostka `failed` `/etc/systemd/system/swiadek-historia-technologii.service`, `systemctl --failed` = `0`, `/usr/local/sbin/swiadek-healthcheck.sh` = `HEALTHY` (exit `0`).
+
+### 2. Zakres prac Etapu 2B (SEO/GEO + Nginx + Harness `v1.3.0`) — stan przed scaleniem i wdrożeniem produkcyjnym
+- **Nginx (`deploy/nginx/swiadek-dziejow.pl.conf`)**: dodano `text/markdown` do `gzip_types`, proxy `location = /llms.txt` i `location = /llms-full.txt` -> `http://127.0.0.1:3004` (z `swiadek-security-headers.conf`, `swiadek-proxy-hide-sec.conf`, `proxy_http_version 1.1`, `Connection ""`) oraz jawne bloki `location = /robots.txt` i `location = /sitemap-pages.xml` z `Cache-Control: public, max-age=3600` i nagłówkami bezpieczeństwa.
+- **Harness `v1.3.0` (`.harness/spec.json`, `scripts/check-harness.mjs`, `scripts/deploy.test.mjs`)**:
+  - Kontrakty `analytics` (`mumro_goal_budget: 20`, `reserved_goals: ["outbound_partystage_click"]`) i `seo_geo` (`canonical_origin`, `required_ai_crawlers`, `required_cms_discovery_routes`, `required_static_pages`), wymagane `dev-server.js`, `tests/e2e/portal.spec.mjs`, `html/robots.txt`, `html/sitemap-pages.xml`.
+  - Kontrola spójności `?v=` dla `/assets/sd-analytics.js` i istnienia wszystkich lokalnych zasobów `/assets/...`, parytet tras CMS Nginx ↔ `dev-server.js` ↔ `articles-cms/server.js`, kontrola `add_header` w blokach `if (...)`, `proxy_http_version 1.1` / zakaz `Upgrade` na upstreamach HTTP-only, dyrektywy `swiadek-static-csp.conf`, walidacja `html/robots.txt`, JSON-LD (`@id/#organization` + `publishingPrinciples`), metadanych SEO/GEO statycznych stron, `html/sitemap-pages.xml`, zakaz przywracania legacy plików (`articles-cms/data/articles.json`, `deploy/historia-technologii-shell/**`), wykrywanie refresh tokenów Google OAuth (`1//...`), walidacja `articles.seed.json` oraz rozszerzony strażnik `HOLD` (w tym `articles-cms/llms-catalog.js`).
+- **Smoke-test (`scripts/smoke-test.mjs`)**: weryfikacja `GET /llms.txt` i `GET /llms-full.txt` (`200`, `text/markdown`, brak `noindex`, `# Świadek Dziejów`, brak `<script>`), `GET /robots.txt` (boty AI + `Sitemap`), dynamicznego `<lastmod>` w `/sitemap.xml`, wzbogaconego RSS 2.0 (`xmlns:atom`, `atom:link rel="self"`, `lastBuildDate`), ujednoliconego `@graph` JSON-LD artykułu, nagłówków `404` CMS (`X-Robots-Tag: noindex`, `Cache-Control: no-store`) oraz parytetu wyszukiwania z polskimi znakami (`#41`).
+- **Wdrożenie produkcyjne i smoke-test na żywo**: **OCZEKUJE** na scalenie gałęzi `feat/seo-geo-harness-v1.3` do `main`, pomyślne CI oraz atomowe wykonanie `./scripts/deploy.sh --dry-run` -> `./scripts/deploy.sh --with-system` (produkcja nadal pracuje na sprzed-wdrożeniowym `9b4dfe4` do czasu wykonania wdrożenia).
+
+---
+
 ## Raport odbiorczy fali audytu i utwardzenia ekosystemu — 2026-12-22 (`fix/harness-ops-docs-partystage-rfc`)
 
 **Data / agent / zakres:** `2026-12-22` · Rój agentów Antigravity (Faza 1 niezależnego audytu + Faza 2 wdrożeń w izolowanych gałęziach PR) · `RolePlayingTech/swiadek-dziejow.pl` (szczegółowy raport audytu: [`docs/agent/audit-2026-12-22.md`](./audit-2026-12-22.md); RFC integracji gry: [`docs/agent/rfc-partystage-integration.md`](./rfc-partystage-integration.md))
