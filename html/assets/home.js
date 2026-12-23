@@ -94,10 +94,22 @@
     var track = document.getElementById("marquee");
     if (!track) return;
     var events = [
-      "Wynalezienie pisma · 3400 p.n.e.", "Okiełznanie ognia · 1 500 000 p.n.e.", "Wynalezienie koła · 3500 p.n.e.",
-      "Chrzest Polski · 966", "Bitwa pod Grunwaldem · 1410", "Druk Gutenberga · 1440", "Odkrycie Ameryki · 1492",
-      "Odsiecz Wiedeńska · 1683", "Maszyna parowa · 1769", "Rewolucja Francuska · 1789", "Konstytucja 3 Maja · 1791",
-      "Upadek Rzymu · 476", "Lądowanie na Księżycu · 1969", "Solidarność · 1980", "Internet · 1983", "Upadek Muru Berlińskiego · 1989"
+      "Ślady kontrolowanego ognia · ok. 1 mln–400 tys. p.n.e.",
+      "Wynalezienie koła · ok. 3500 p.n.e.",
+      "Wynalezienie pisma · ok. 3400 p.n.e.",
+      "Upadek cesarstwa zachodniorzymskiego · 476",
+      "Chrzest Polski · 966",
+      "Bitwa pod Grunwaldem · 1410",
+      "Druk Gutenberga · ok. 1450",
+      "Wyprawa Kolumba (kontakty transatlantyckie) · 1492",
+      "Odsiecz wiedeńska · 1683",
+      "Maszyna parowa Watta · 1769",
+      "Rewolucja francuska · 1789",
+      "Konstytucja 3 maja · 1791",
+      "Lądowanie na Księżycu · 1969",
+      "Narodziny „Solidarności” · 1980",
+      "Protokół TCP/IP (Internet) · 1983",
+      "Upadek muru berlińskiego · 1989"
     ];
     var html = events.map(function (text) {
       return '<span class="marquee-item">' + text + "</span>";

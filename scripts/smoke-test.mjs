@@ -43,13 +43,22 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const base = opts.baseUrl;
 
-  for (const route of ["/", "/o-projekcie", "/warsztat-historyczny", "/historia-polski/", "/artykuly-historyczne"]) {
-    await check(`GET ${route} -> 200 + canonical + security headers`, async () => {
+  for (const route of [
+    "/",
+    "/o-projekcie",
+    "/warsztat-historyczny",
+    "/historia-polski/",
+    "/historia-technologii",
+    "/historia-technologii/era-atomowa-i-kosmiczna",
+    "/artykuly-historyczne",
+  ]) {
+    await check(`GET ${route} -> 200 + canonical + CSP & security headers`, async () => {
       const resp = await fetch(`${base}${route}`, { redirect: "manual" });
       assert(resp.status === 200, `Expected 200, got ${resp.status}`);
       const html = await resp.text();
       assert(html.includes('rel="canonical"'), `Missing canonical link on ${route}`);
       assert(resp.headers.get("x-content-type-options") === "nosniff", `Missing X-Content-Type-Options: nosniff on ${route}`);
+      assert(Boolean(resp.headers.get("content-security-policy")), `Missing Content-Security-Policy on ${route}`);
       if (opts.requireHsts) {
         assert(Boolean(resp.headers.get("strict-transport-security")), `Missing HSTS on ${route}`);
       }
@@ -81,7 +90,12 @@ async function main() {
     });
   }
 
-  for (const missing of ["/nie-istnieje-smoke-404", "/artykuly-historyczne/nie-istnieje-smoke-404"]) {
+  for (const missing of [
+    "/nie-istnieje-smoke-404",
+    "/artykuly-historyczne/nie-istnieje-smoke-404",
+    "/historia-polski/404",
+    "/historia-technologii/nieistnieje-404",
+  ]) {
     await check(`404 + noindex on ${missing}`, async () => {
       const resp = await fetch(`${base}${missing}`, { redirect: "manual" });
       assert(resp.status === 404, `Expected 404, got ${resp.status}`);
@@ -91,20 +105,49 @@ async function main() {
     });
   }
 
+  const metricsAuthLabel = opts.requireHsts ? "401" : "401/503";
+  await check(`Metrics API auth (${metricsAuthLabel}) & foreign Origin CORS block (403)`, async () => {
+    const unauth = await fetch(`${base}/api/mumro/article-metrics`, { redirect: "manual" });
+    if (opts.requireHsts) {
+      assert(
+        unauth.status === 401,
+        `Expected 401 on unauthenticated GET /api/mumro/article-metrics, got ${unauth.status}`,
+      );
+    } else {
+      assert(
+        unauth.status === 401 || unauth.status === 503,
+        `Expected 401 or 503 on unauthenticated GET /api/mumro/article-metrics, got ${unauth.status}`,
+      );
+    }
+
+    const badOrigin = await fetch(`${base}/api/mumro/article-metrics`, {
+      method: "POST",
+      headers: {
+        Origin: "https://evil.example",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ host: "swiadek-dziejow.pl", event_type: "pageview", path: "/" }),
+      redirect: "manual",
+    });
+    assert(badOrigin.status === 403, `Expected 403 on foreign Origin POST /api/mumro/article-metrics, got ${badOrigin.status}`);
+  });
+
   let firstSlug = null;
   await check("CMS feed.json, feed.xml, sitemap.xml & robots.txt", async () => {
-    const feedResp = await fetch(`${base}/artykuly-historyczne/feed.json`);
+    const feedResp = await fetch(`${base}/artykuly-historyczne/feed.json`, { redirect: "manual" });
     assert(feedResp.status === 200, `feed.json returned ${feedResp.status}`);
     const feed = await feedResp.json();
     assert(Array.isArray(feed.items), "feed.json items is not an array");
     if (feed.items.length > 0) firstSlug = feed.items[0].slug;
 
-    const rssResp = await fetch(`${base}/artykuly-historyczne/feed.xml`);
+    const rssResp = await fetch(`${base}/artykuly-historyczne/feed.xml`, { redirect: "manual" });
     assert(rssResp.status === 200, `feed.xml returned ${rssResp.status}`);
     const rss = await rssResp.text();
     assert(rss.includes("<rss"), "Invalid RSS XML");
 
-    const smIndex = await (await fetch(`${base}/sitemap.xml`)).text();
+    const smIndexResp = await fetch(`${base}/sitemap.xml`, { redirect: "manual" });
+    assert(smIndexResp.status === 200, `Expected 200 on /sitemap.xml, got ${smIndexResp.status}`);
+    const smIndex = await smIndexResp.text();
     assert(
       smIndex.includes("sitemap-pages.xml") &&
         smIndex.includes("/historia-polski/sitemap-historia-polski.xml") &&
@@ -113,20 +156,30 @@ async function main() {
       "Invalid root sitemap.xml",
     );
 
-    const smHp = await (await fetch(`${base}/historia-polski/sitemap-historia-polski.xml`)).text();
+    const smHpResp = await fetch(`${base}/historia-polski/sitemap-historia-polski.xml`, { redirect: "manual" });
+    assert(smHpResp.status === 200, `Expected 200 on /historia-polski/sitemap-historia-polski.xml, got ${smHpResp.status}`);
+    const smHp = await smHpResp.text();
     assert(smHp.includes("<urlset") && smHp.includes("/historia-polski/potop/"), "Invalid sitemap-historia-polski.xml");
 
-    const smTech = await (await fetch(`${base}/historia-technologii/sitemap.xml`)).text();
-    assert(
-      smTech.includes("<urlset") && smTech.includes("/historia-technologii/era-atomowa-i-kosmiczna"),
-      "Invalid historia-technologii/sitemap.xml",
-    );
-
-    const smArticles = await (await fetch(`${base}/artykuly-historyczne/sitemap.xml`)).text();
+    const smArticlesResp = await fetch(`${base}/artykuly-historyczne/sitemap.xml`, { redirect: "manual" });
+    assert(smArticlesResp.status === 200, `Expected 200 on /artykuly-historyczne/sitemap.xml, got ${smArticlesResp.status}`);
+    const smArticles = await smArticlesResp.text();
     assert(smArticles.includes("<urlset"), "Invalid articles sitemap.xml");
 
-    const robots = await (await fetch(`${base}/robots.txt`)).text();
+    const robotsResp = await fetch(`${base}/robots.txt`, { redirect: "manual" });
+    assert(robotsResp.status === 200, `Expected 200 on /robots.txt, got ${robotsResp.status}`);
+    const robots = await robotsResp.text();
     assert(robots.includes("Sitemap: https://swiadek-dziejow.pl/sitemap.xml"), "Invalid robots.txt");
+  });
+
+  await check("Static Historia Technologii /historia-technologii/sitemap.xml -> 200 + <urlset>", async () => {
+    const resp = await fetch(`${base}/historia-technologii/sitemap.xml`, { redirect: "manual" });
+    assert(resp.status === 200, `Expected 200 on /historia-technologii/sitemap.xml, got ${resp.status}`);
+    const xml = await resp.text();
+    assert(
+      xml.includes("<urlset") && xml.includes("/historia-technologii/era-atomowa-i-kosmiczna"),
+      "Invalid /historia-technologii/sitemap.xml (missing <urlset or expected epoch URL)",
+    );
   });
 
   if (firstSlug) {
@@ -144,27 +197,6 @@ async function main() {
   }
 
   if (opts.checkUpstreams) {
-    for (const techRoute of ["/historia-technologii", "/historia-technologii/era-atomowa-i-kosmiczna"]) {
-      await check(`Static Historia Technologii ${techRoute} -> 200 + canonical`, async () => {
-        const resp = await fetch(`${base}${techRoute}`, { redirect: "manual" });
-        assert(resp.status === 200, `Expected 200 on ${techRoute}, got ${resp.status}`);
-        const html = await resp.text();
-        assert(html.includes('rel="canonical"'), `Missing canonical link on ${techRoute}`);
-      });
-    }
-    await check("Static Historia Technologii /historia-technologii/sitemap.xml -> 200", async () => {
-      const resp = await fetch(`${base}/historia-technologii/sitemap.xml`, { redirect: "manual" });
-      assert(resp.status === 200, `Expected 200 on /historia-technologii/sitemap.xml, got ${resp.status}`);
-      const xml = await resp.text();
-      assert(xml.includes("<urlset"), "Missing <urlset> in /historia-technologii/sitemap.xml");
-    });
-    await check("Static Historia Technologii /historia-technologii/nieistnieje-404 -> 404 + noindex, 0 canonical", async () => {
-      const resp = await fetch(`${base}/historia-technologii/nieistnieje-404`, { redirect: "manual" });
-      assert(resp.status === 404, `Expected 404 on /historia-technologii/nieistnieje-404, got ${resp.status}`);
-      const html = await resp.text();
-      assert(html.includes("noindex"), "Missing noindex on /historia-technologii/nieistnieje-404");
-      assert(!html.includes('rel="canonical"'), "/historia-technologii/nieistnieje-404 must not include canonical");
-    });
     for (const sat of ["/milionerzy-1923", "/wielki-trebusz"]) {
       await check(`Upstream satellite ${sat} -> 200`, async () => {
         const resp = await fetch(`${base}${sat}`, { redirect: "manual" });

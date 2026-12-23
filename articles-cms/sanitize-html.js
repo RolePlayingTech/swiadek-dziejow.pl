@@ -24,6 +24,37 @@ const DROP_WITH_CONTENT = new Set([
   "form", "head", "title", "select", "button",
 ]);
 
+const RESERVED_DOM_IDS = new Set([
+  "top",
+  "main",
+  "main-content",
+  "siteheader",
+  "sitelinks",
+  "navlinks",
+  "navtoggle",
+  "articlesgrid",
+  "articleslistgrid",
+  "featuredwrap",
+  "articlesearch",
+  "filterstatus",
+  "marquee",
+  "editorialquote",
+  "year",
+  "printworkshop",
+  "swiadekanalytics",
+  "sdtrack",
+  "mumrotrack",
+  "document",
+  "window",
+  "location",
+  "navigator",
+  "history",
+  "screen",
+  "constructor",
+  "prototype",
+  "__proto__",
+]);
+
 const GLOBAL_ATTRS = new Set(["class", "id", "lang", "title", "aria-label", "aria-hidden", "role"]);
 
 const TAG_ATTRS = {
@@ -341,9 +372,10 @@ function filterAttributes(tag, parsedAttrs) {
     }
 
     if (name === "id") {
-      // Avoid DOM clobbering of page globals while keeping valid anchor ids
+      // Avoid DOM clobbering of page/analytics globals while keeping valid anchor ids
       const cleanId = decoded.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 120);
-      if (cleanId && !/^(?:top|main|siteHeader|navLinks|articlesGrid|marquee|editorialQuote|year|printWorkshop|document|window|location)$/i.test(cleanId)) {
+      const lowerId = cleanId.toLowerCase();
+      if (cleanId && !cleanId.startsWith("__") && !RESERVED_DOM_IDS.has(lowerId)) {
         out.push(["id", cleanId]);
       }
       continue;
@@ -526,7 +558,7 @@ export function sanitizeHtml(input) {
     if (gt === -1) {
       // Not a well-formed tag (e.g. "<sc<script>" or trailing unclosed "<script")
       // If it looks like an unclosed dangerous tag at EOF (e.g. "<script src=x"), drop to EOF!
-      const tailNameMatch = html.slice(lt + 1).match(/^\/?\s*([a-zA-Z][a-zA-Z0-9:-]*)/);
+      const tailNameMatch = html.slice(lt + 1, lt + 64).match(/^\/?\s*([a-zA-Z][a-zA-Z0-9:-]*)/);
       if (tailNameMatch && DROP_WITH_CONTENT.has(tailNameMatch[1].toLowerCase())) {
         const nextLt = html.indexOf("<", lt + 1);
         if (nextLt === -1) break;
