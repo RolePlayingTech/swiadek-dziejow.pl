@@ -4,9 +4,27 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { articleMedia, articleTopicFallback } from "./article-media.js";
+import {
+  HISTORIA_POLSKI_CHAPTERS,
+  HISTORIA_TECHNOLOGII_EPOCHS,
+  INTERACTIVE_MODULES,
+  SITE_IDENTITY,
+} from "./llms-catalog.js";
 import { decodeHtmlEntities, sanitizeHtml, sanitizeUrl } from "./sanitize-html.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_HTML_DIR = path.resolve(__dirname, "..", "html");
+const STATIC_SITEMAP_FILES = [
+  { locPath: "/sitemap-pages.xml", relFile: "sitemap-pages.xml" },
+  {
+    locPath: "/historia-polski/sitemap-historia-polski.xml",
+    relFile: path.join("historia-polski", "sitemap-historia-polski.xml"),
+  },
+  {
+    locPath: "/historia-technologii/sitemap.xml",
+    relFile: path.join("historia-technologii", "sitemap.xml"),
+  },
+];
 
 const DEFAULT_HOST = process.env.HOST || "127.0.0.1";
 const DEFAULT_PORT = Number(process.env.PORT || 3004);
@@ -62,7 +80,7 @@ const FORBIDDEN_OBJECT_KEYS = new Set([
   ...Object.getOwnPropertyNames(Object.prototype).map((k) => k.toLowerCase()),
 ]);
 const BOT_UA_REGEX =
-  /bot|crawler|spider|slurp|lighthouse|gtmetrix|facebookexternalhit|meta-externalagent|gptbot|claudebot|ahrefsbot|semrushbot/i;
+  /bot|crawler|spider|slurp|lighthouse|gtmetrix|facebookexternalhit|meta-externalagent|gptbot|oai-searchbot|chatgpt-user|perplexitybot|perplexity-user|claudebot|claude-searchbot|claude-user|google-extended|applebot|ahrefsbot|semrushbot/i;
 
 /* ----------------------------------------------------------------------------
  * Progressive-enhancement scripts (allowed strictly via SHA-256 CSP hashes)
@@ -434,6 +452,33 @@ function normalizeMetadata(meta) {
   }
   if (typeof normalized.category === "string") {
     normalized.category = normalizeTypography(normalized.category.trim());
+  }
+  if (Array.isArray(normalized.key_facts)) {
+    normalized.key_facts = normalized.key_facts
+      .filter((item) => typeof item === "string" && item.trim())
+      .map((item) => normalizeTypography(item.trim()))
+      .slice(0, 8);
+  }
+  if (Array.isArray(normalized.sources)) {
+    normalized.sources = normalized.sources
+      .map((item) => {
+        if (typeof item === "string" && item.trim()) {
+          return normalizeTypography(item.trim());
+        }
+        if (item && typeof item === "object" && !Array.isArray(item)) {
+          const title = typeof item.title === "string" ? normalizeTypography(item.title.trim()) : "";
+          const url = typeof item.url === "string" ? sanitizeUrl(item.url, { allowHttp: false, allowSafeDataImage: false }) : "";
+          if (title && url) return { title, url };
+          if (title) return title;
+          if (url) return url;
+        }
+        return null;
+      })
+      .filter(Boolean)
+      .slice(0, 25);
+  }
+  if (typeof normalized.faq_schema === "boolean") {
+    normalized.faq_schema = Boolean(normalized.faq_schema);
   }
   if (Array.isArray(normalized.companion_links)) {
     normalized.companion_links = normalized.companion_links
@@ -1247,6 +1292,44 @@ function validateMetadata(metadata) {
     }
   }
 
+  if (metadata.key_facts != null) {
+    if (
+      !Array.isArray(metadata.key_facts) ||
+      metadata.key_facts.length > 8 ||
+      metadata.key_facts.some((f) => typeof f !== "string" || !f.trim() || f.trim().length > 280)
+    ) {
+      return "metadata.key_facts must be an array of at most 8 non-empty strings (max 280 chars each).";
+    }
+  }
+
+  if (metadata.sources != null) {
+    if (!Array.isArray(metadata.sources) || metadata.sources.length > 25) {
+      return "metadata.sources must be an array of at most 25 entries.";
+    }
+    for (const src of metadata.sources) {
+      const validStr = typeof src === "string" && src.trim().length > 0 && src.trim().length <= 400;
+      const validObj =
+        src &&
+        typeof src === "object" &&
+        !Array.isArray(src) &&
+        typeof src.title === "string" &&
+        src.title.trim().length > 0 &&
+        src.title.trim().length <= 320 &&
+        (src.url == null ||
+          (typeof src.url === "string" &&
+            src.url.length <= 500 &&
+            Boolean(sanitizeUrl(src.url, { allowHttp: false, allowSafeDataImage: false })) &&
+            !isPrivateOrLocalUrl(src.url)));
+      if (!validStr && !validObj) {
+        return "Invalid entry in metadata.sources.";
+      }
+    }
+  }
+
+  if (metadata.faq_schema != null && typeof metadata.faq_schema !== "boolean") {
+    return "Invalid metadata.faq_schema (expected boolean).";
+  }
+
   if (metadata.faq != null) {
     if (!Array.isArray(metadata.faq) || metadata.faq.length > 20) {
       return "metadata.faq must be an array of at most 20 items.";
@@ -1601,8 +1684,12 @@ function articleDate(article) {
   return article.published_at || article.scheduled_at || article.updated_at;
 }
 
+function countWords(html) {
+  return stripTags(html).split(/\s+/).filter(Boolean).length;
+}
+
 function estimateReadingTime(html) {
-  const words = stripTags(html).split(/\s+/).filter(Boolean).length;
+  const words = countWords(html);
   const minutes = Math.max(1, Math.round(words / 200));
   return `${minutes} min czytania`;
 }
@@ -1734,121 +1821,212 @@ function renderTags(article) {
     .join("")}</ul>`;
 }
 
+function renderKeyFacts(article) {
+  const facts = Array.isArray(article.metadata?.key_facts)
+    ? article.metadata.key_facts.filter((item) => typeof item === "string" && item.trim()).slice(0, 8)
+    : [];
+  if (!facts.length) return "";
+  const items = facts
+    .map((fact) => `      <li>${bindPolishPrepositions(escapeHtml(normalizeTypography(fact.trim())))}</li>`)
+    .join("\n");
+  return `\n  <aside class="key-facts wrap" aria-label="Najważniejsze fakty">
+    <h2>W skrócie – najważniejsze fakty</h2>
+    <ul>
+${items}
+    </ul>
+  </aside>`;
+}
+
+export function extractArticleCitations(article, sanitizedHtml) {
+  const seen = new Set();
+  const citations = [];
+  const pushCitation = (raw) => {
+    const clean = normalizeTypography(decodeEntitiesDeep(String(raw || "")))
+      .replace(/\u00A0/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (clean.length < 6) return;
+    const key = foldPolish(clean);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    citations.push(clean);
+  };
+
+  if (Array.isArray(article.metadata?.sources) && article.metadata.sources.length) {
+    for (const src of article.metadata.sources) {
+      if (typeof src === "string") {
+        pushCitation(src);
+      } else if (src && typeof src === "object") {
+        const label = [src.title, src.url].filter((v) => typeof v === "string" && v.trim()).join(" – ");
+        if (label) pushCitation(label);
+      }
+      if (citations.length >= 25) break;
+    }
+  }
+
+  if (!citations.length && sanitizedHtml) {
+    const srcSection = String(sanitizedHtml).match(
+      /<h[23]\b[^>]*>[^<]*(?:źródł|bibliografi)[^<]*<\/h[23]>([\s\S]*?)(?=<h[23]\b|$)/i,
+    );
+    if (srcSection) {
+      for (const liMatch of srcSection[1].matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)) {
+        pushCitation(stripTags(liMatch[1]));
+        if (citations.length >= 25) break;
+      }
+    }
+  }
+
+  return citations;
+}
+
 function jsonLd(data) {
   return `<script type="application/ld+json">${JSON.stringify(data).replace(/</g, "\\u003c")}</script>`;
 }
 
-function articleJsonLd(article, description, image, published, modified, baseUrl) {
-  const authorName = article.metadata?.author_name || "Grzegorz Stuczyński";
-  const tags = extractTags(article);
-  const data = {
-    "@context": "https://schema.org",
-    "@type": "Article",
-    headline: article.title,
-    description,
-    datePublished: published || undefined,
-    dateModified: modified || undefined,
-    author: {
-      "@type": "Person",
-      "@id": `${baseUrl}/o-projekcie#autor`,
-      name: authorName,
-      alternateName: "roleplayinglife",
-      url: `${baseUrl}/o-projekcie#autor`,
+function organizationSchemaNode(baseUrl) {
+  return {
+    "@type": "Organization",
+    "@id": `${baseUrl}/#organization`,
+    name: SITE_NAME,
+    url: `${baseUrl}/`,
+    description: SITE_IDENTITY.summary,
+    publishingPrinciples: `${baseUrl}${SITE_IDENTITY.sourcesPath}`,
+    knowsAbout: SITE_IDENTITY.knowsAbout,
+    logo: {
+      "@type": "ImageObject",
+      url: `${baseUrl}${SITE_IMAGE}`,
+      width: 1200,
+      height: 630,
     },
-    publisher: {
-      "@type": "Organization",
-      "@id": `${baseUrl}/#organization`,
-      name: SITE_NAME,
-      url: `${baseUrl}/`,
-      logo: {
-        "@type": "ImageObject",
-        url: `${baseUrl}${SITE_IMAGE}`,
-      },
-    },
-    mainEntityOfPage: { "@type": "WebPage", "@id": articleUrl(article, baseUrl) },
-    inLanguage: "pl-PL",
+    sameAs: SITE_IDENTITY.sameAs,
   };
-  if (image) {
-    const absImg = absoluteUrl(image, baseUrl);
-    if (absImg) data.image = [absImg];
-  }
-  if (tags.length) data.keywords = tags.join(", ");
-  return jsonLd(data);
 }
 
-function articleVideoJsonLd(article, mediaHtml, fallbackDescription, published, baseUrl) {
+function extractEmbeddedVideoLabels(html) {
+  const labels = new Map();
+  for (const m of String(html || "").matchAll(
+    /<button\b[^>]*\bdata-yt="([A-Za-z0-9_-]{11})"[^>]*\baria-label="([^"]+)"/gi,
+  )) {
+    const id = m[1];
+    const clean = decodeEntitiesDeep(m[2])
+      .replace(/^Odtwórz film:\s*/i, "")
+      .trim();
+    if (clean && !/^Odtwórz film na YouTube$/i.test(clean) && !labels.has(id)) {
+      labels.set(id, normalizeTypography(clean));
+    }
+  }
+  return labels;
+}
+
+function articleVideoNodes(article, mediaHtml, fallbackDescription, published, baseUrl) {
   const metaVideo = article.metadata?.video || {};
-  const videoId = extractPrimaryYouTubeId(article, mediaHtml);
+  const primaryId = extractPrimaryYouTubeId(article, mediaHtml);
+  const embeddedIds = extractAllYouTubeIds(mediaHtml);
+  const videoIds = [];
+  const seen = new Set();
+  if (primaryId) {
+    seen.add(primaryId);
+    videoIds.push(primaryId);
+  }
+  for (const id of embeddedIds) {
+    if (!seen.has(id)) {
+      seen.add(id);
+      videoIds.push(id);
+    }
+  }
 
-  if (!videoId && !metaVideo.name && !metaVideo.title) return "";
+  if (!videoIds.length && !metaVideo.name && !metaVideo.title) return [];
 
-  const rawUpload = metaVideo.uploadDate ?? metaVideo.upload_date;
-  const uploadDate =
-    isoDate(rawUpload) || (typeof rawUpload === "string" && rawUpload.trim() ? rawUpload.trim() : "") || published;
+  const pageUrl = articleUrl(article, baseUrl);
+  const labels = extractEmbeddedVideoLabels(mediaHtml);
+  const nodes = [];
 
-  const rawThumbs = metaVideo.thumbnailUrl ?? metaVideo.thumbnail_url;
-  const thumbArray = Array.isArray(rawThumbs)
-    ? rawThumbs.map((u) => absoluteUrl(u, baseUrl)).filter(Boolean)
-    : rawThumbs
-      ? [absoluteUrl(rawThumbs, baseUrl)].filter(Boolean)
-      : videoId
-        ? [
-            `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`,
-            `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-          ]
+  const idsToBuild = videoIds.length ? videoIds : [null];
+  idsToBuild.forEach((videoId, idx) => {
+    const isPrimary = idx === 0;
+    const rawUpload = isPrimary ? metaVideo.uploadDate ?? metaVideo.upload_date : null;
+    const uploadDate =
+      isoDate(rawUpload) || (typeof rawUpload === "string" && rawUpload.trim() ? rawUpload.trim() : "") || published;
+
+    const rawThumbs = isPrimary ? metaVideo.thumbnailUrl ?? metaVideo.thumbnail_url : null;
+    const thumbArray = Array.isArray(rawThumbs)
+      ? rawThumbs.map((u) => absoluteUrl(u, baseUrl)).filter(Boolean)
+      : rawThumbs
+        ? [absoluteUrl(rawThumbs, baseUrl)].filter(Boolean)
+        : videoId
+          ? [
+              `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`,
+              `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+            ]
+          : [];
+
+    const embedUrl =
+      (isPrimary && metaVideo.embedUrl && absoluteUrl(metaVideo.embedUrl, baseUrl)) ||
+      (videoId ? `https://www.youtube-nocookie.com/embed/${videoId}` : undefined);
+    const contentUrl =
+      (isPrimary && metaVideo.contentUrl && absoluteUrl(metaVideo.contentUrl, baseUrl)) ||
+      (videoId ? `https://www.youtube.com/watch?v=${videoId}` : undefined);
+
+    const clips =
+      isPrimary && Array.isArray(metaVideo.hasPart)
+        ? metaVideo.hasPart
+            .filter((c) => c && typeof c.name === "string" && typeof c.startOffset === "number")
+            .map((c) => {
+              const clip = {
+                "@type": "Clip",
+                name: normalizeTypography(c.name.trim()),
+                startOffset: c.startOffset,
+              };
+              if (typeof c.endOffset === "number") clip.endOffset = c.endOffset;
+              if (c.url) {
+                const safeClipUrl = absoluteUrl(c.url, baseUrl);
+                if (safeClipUrl) clip.url = safeClipUrl;
+              }
+              return clip;
+            })
         : [];
 
-  const embedUrl =
-    (metaVideo.embedUrl && absoluteUrl(metaVideo.embedUrl, baseUrl)) ||
-    (videoId ? `https://www.youtube-nocookie.com/embed/${videoId}` : undefined);
-  const contentUrl =
-    (metaVideo.contentUrl && absoluteUrl(metaVideo.contentUrl, baseUrl)) ||
-    (videoId ? `https://www.youtube.com/watch?v=${videoId}` : undefined);
+    const name = isPrimary
+      ? normalizeTypography(metaVideo.name || metaVideo.title || article.title)
+      : labels.get(videoId) || `${article.title} – wideo ${idx + 1}`;
+    const description = isPrimary
+      ? normalizeTypography(metaVideo.description || fallbackDescription)
+      : fallbackDescription;
 
-  const clips = Array.isArray(metaVideo.hasPart)
-    ? metaVideo.hasPart
-        .filter((c) => c && typeof c.name === "string" && typeof c.startOffset === "number")
-        .map((c) => {
-          const clip = {
-            "@type": "Clip",
-            name: normalizeTypography(c.name.trim()),
-            startOffset: c.startOffset,
-          };
-          if (typeof c.endOffset === "number") clip.endOffset = c.endOffset;
-          if (c.url) {
-            const safeClipUrl = absoluteUrl(c.url, baseUrl);
-            if (safeClipUrl) clip.url = safeClipUrl;
-          }
-          return clip;
-        })
-    : [];
+    const node = {
+      "@type": "VideoObject",
+      "@id": isPrimary ? `${pageUrl}#video` : `${pageUrl}#video-${idx + 1}`,
+      name,
+      description,
+      thumbnailUrl: thumbArray.length ? thumbArray : undefined,
+      uploadDate: uploadDate || undefined,
+      embedUrl,
+      contentUrl,
+      inLanguage: "pl-PL",
+      mainEntityOfPage: { "@id": pageUrl },
+      publisher: { "@id": `${baseUrl}/#organization` },
+    };
+    if (isPrimary && metaVideo.duration) node.duration = metaVideo.duration;
+    if (clips.length) {
+      node.hasPart = clips;
+    } else if (contentUrl) {
+      node.potentialAction = {
+        "@type": "SeekToAction",
+        target: `${contentUrl}${contentUrl.includes("?") ? "&" : "?"}t={seek_to_second_number}`,
+        "startOffset-input": "required name=seek_to_second_number",
+      };
+    }
+    nodes.push(node);
+  });
 
-  const data = {
-    "@context": "https://schema.org",
-    "@type": "VideoObject",
-    "@id": `${articleUrl(article, baseUrl)}#video`,
-    name: normalizeTypography(metaVideo.name || metaVideo.title || article.title),
-    description: normalizeTypography(metaVideo.description || fallbackDescription),
-    thumbnailUrl: thumbArray.length ? thumbArray : undefined,
-    uploadDate: uploadDate || undefined,
-    embedUrl,
-    contentUrl,
-    inLanguage: "pl-PL",
-    publisher: {
-      "@type": "Organization",
-      name: SITE_NAME,
-      url: "https://www.youtube.com/@swiadek_dziejow",
-    },
-  };
-  if (metaVideo.duration) data.duration = metaVideo.duration;
-  if (clips.length) data.hasPart = clips;
-  return jsonLd(data);
+  return nodes;
 }
 
-// Opt-in FAQPage JSON-LD: emitted ONLY when metadata.faq is explicitly supplied (never auto-generated).
-function articleFaqJsonLd(article, baseUrl) {
+// Opt-in FAQPage JSON-LD: emitted ONLY when metadata.faq_schema === true AND metadata.faq has valid entries.
+function articleFaqNode(article, baseUrl) {
+  if (article.metadata?.faq_schema !== true) return null;
   const faq = article.metadata?.faq;
-  if (!Array.isArray(faq) || !faq.length) return "";
+  if (!Array.isArray(faq) || !faq.length) return null;
   const valid = faq.filter(
     (entry) =>
       entry &&
@@ -1857,9 +2035,8 @@ function articleFaqJsonLd(article, baseUrl) {
       typeof entry.answer === "string" &&
       entry.answer.trim(),
   );
-  if (!valid.length) return "";
-  return jsonLd({
-    "@context": "https://schema.org",
+  if (!valid.length) return null;
+  return {
     "@type": "FAQPage",
     "@id": `${articleUrl(article, baseUrl)}#faq`,
     mainEntity: valid.map((entry) => ({
@@ -1870,59 +2047,141 @@ function articleFaqJsonLd(article, baseUrl) {
         text: normalizeTypography(entry.answer.trim()),
       },
     })),
+  };
+}
+
+function articleGraphJsonLd({
+  article,
+  description,
+  image,
+  published,
+  modified,
+  sanitizedHtml,
+  contentHtml,
+  articleSection,
+  breadcrumbNode,
+  baseUrl,
+}) {
+  const url = articleUrl(article, baseUrl);
+  const authorName = article.metadata?.author_name || "Grzegorz Stuczyński";
+  const tags = extractTags(article);
+  const wordCount = countWords(sanitizedHtml);
+  const citations = extractArticleCitations(article, sanitizedHtml);
+  const videos = articleVideoNodes(article, contentHtml, description, published, baseUrl);
+  const faq = articleFaqNode(article, baseUrl);
+
+  const articleNode = {
+    "@type": "Article",
+    "@id": `${url}#article`,
+    url,
+    headline: article.title,
+    description,
+    wordCount: wordCount > 0 ? wordCount : undefined,
+    articleSection,
+    isAccessibleForFree: true,
+    isPartOf: { "@id": `${baseUrl}${ARTICLES_PATH}#collection` },
+    datePublished: published || undefined,
+    dateModified: modified || undefined,
+    author: {
+      "@type": "Person",
+      "@id": `${baseUrl}/o-projekcie#autor`,
+      name: authorName,
+      alternateName: "roleplayinglife",
+      url: `${baseUrl}/o-projekcie#autor`,
+    },
+    publisher: { "@id": `${baseUrl}/#organization` },
+    mainEntityOfPage: { "@type": "WebPage", "@id": url },
+    inLanguage: "pl-PL",
+    speakable: {
+      "@type": "SpeakableSpecification",
+      cssSelector: [".article-head h1", ".article-standfirst", ".key-facts"],
+    },
+  };
+  if (image) {
+    const absImg = absoluteUrl(image, baseUrl);
+    if (absImg) articleNode.image = [absImg];
+  }
+  if (tags.length) {
+    articleNode.keywords = tags.join(", ");
+    articleNode.about = tags.map((tag) => ({ "@type": "Thing", name: tag }));
+  }
+  if (citations.length) {
+    articleNode.citation = citations;
+  }
+  if (videos.length === 1) {
+    articleNode.video = { "@id": videos[0]["@id"] };
+  } else if (videos.length > 1) {
+    articleNode.video = videos.map((v) => ({ "@id": v["@id"] }));
+  }
+
+  const graph = [organizationSchemaNode(baseUrl), articleNode, breadcrumbNode, ...videos];
+  if (faq) graph.push(faq);
+
+  return jsonLd({
+    "@context": "https://schema.org",
+    "@graph": graph,
   });
 }
 
 function collectionIndexJsonLd(publicItems, baseUrl) {
-  const collection = jsonLd({
+  return jsonLd({
     "@context": "https://schema.org",
-    "@type": "CollectionPage",
-    name: "Artykuły historyczne · Świadek Dziejów",
-    description: "Dłuższe artykuły historyczne Świadka Dziejów - eseje o ludziach, decyzjach i epokach.",
-    url: `${baseUrl}${ARTICLES_PATH}`,
-    inLanguage: "pl-PL",
-    isPartOf: { "@type": "WebSite", name: SITE_NAME, url: `${baseUrl}/` },
-    mainEntity: {
-      "@type": "ItemList",
-      numberOfItems: publicItems.length,
-      itemListElement: publicItems.slice(0, 20).map((item, idx) => ({
-        "@type": "ListItem",
-        position: idx + 1,
-        url: articleUrl(item, baseUrl),
-        name: item.title,
-      })),
-    },
-  });
-  const breadcrumbs = jsonLd({
-    "@context": "https://schema.org",
-    "@type": "BreadcrumbList",
-    itemListElement: [
-      { "@type": "ListItem", position: 1, name: SITE_NAME, item: `${baseUrl}/` },
-      { "@type": "ListItem", position: 2, name: "Artykuły historyczne", item: `${baseUrl}${ARTICLES_PATH}` },
+    "@graph": [
+      {
+        "@type": "CollectionPage",
+        "@id": `${baseUrl}${ARTICLES_PATH}#collection`,
+        name: "Artykuły historyczne · Świadek Dziejów",
+        description: "Dłuższe artykuły historyczne Świadka Dziejów – eseje o ludziach, decyzjach i epokach.",
+        url: `${baseUrl}${ARTICLES_PATH}`,
+        inLanguage: "pl-PL",
+        isPartOf: { "@id": `${baseUrl}/#website` },
+        publisher: { "@id": `${baseUrl}/#organization` },
+        mainEntity: {
+          "@type": "ItemList",
+          numberOfItems: publicItems.length,
+          itemListElement: publicItems.slice(0, 50).map((item, idx) => ({
+            "@type": "ListItem",
+            position: idx + 1,
+            url: articleUrl(item, baseUrl),
+            name: item.title,
+          })),
+        },
+      },
+      {
+        "@type": "BreadcrumbList",
+        "@id": `${baseUrl}${ARTICLES_PATH}#breadcrumb`,
+        itemListElement: [
+          { "@type": "ListItem", position: 1, name: SITE_NAME, item: `${baseUrl}/` },
+          { "@type": "ListItem", position: 2, name: "Artykuły historyczne", item: `${baseUrl}${ARTICLES_PATH}` },
+        ],
+      },
     ],
   });
-  return `${collection}\n  ${breadcrumbs}`;
 }
 
 function articleBreadcrumbs(article, baseUrl) {
+  const url = articleUrl(article, baseUrl);
   const links = [
     { name: SITE_NAME, path: "/" },
     { name: "Artykuły historyczne", path: ARTICLES_PATH },
   ];
-  const schema = jsonLd({
-    "@context": "https://schema.org",
+  const node = {
     "@type": "BreadcrumbList",
+    "@id": `${url}#breadcrumb`,
     itemListElement: [...links, { name: article.title }].map(({ name, path: linkPath }, index) => ({
       "@type": "ListItem",
       position: index + 1,
       name,
-      item: linkPath ? `${baseUrl}${linkPath}` : articleUrl(article, baseUrl),
+      item: linkPath ? `${baseUrl}${linkPath}` : url,
     })),
-  });
-  const html = `<nav class="breadcrumbs" aria-label="Ścieżka nawigacji">
-    ${links.map(({ name, path: linkPath }) => `<a href="${linkPath}">${escapeHtml(name)}</a>`).join('<span aria-hidden="true">›</span>')}
-  </nav>`;
-  return { schema, html };
+  };
+  const html = `<nav class="breadcrumb breadcrumbs" aria-label="Ścieżka nawigacji">
+      <ol>
+        ${links.map(({ name, path: linkPath }) => `<li><a href="${linkPath}">${escapeHtml(name)}</a></li>`).join("\n        ")}
+        <li><span aria-current="page">${escapeHtml(article.title)}</span></li>
+      </ol>
+    </nav>`;
+  return { node, html };
 }
 
 const COMPANION_TYPE_LABELS = new Map([
@@ -2104,12 +2363,13 @@ function pageShell({
   <meta name="twitter:image" content="${escapeAttr(ogImageUrl)}">${ogImageAltTags}
   ${canonicalUrl ? `<link rel="canonical" href="${escapeAttr(canonicalUrl)}">` : ""}
   <link rel="alternate" type="application/rss+xml" title="Świadek Dziejów – artykuły" href="${baseUrl}${ARTICLES_PATH}/feed.xml">
+  <link rel="alternate" type="text/markdown" title="Świadek Dziejów – llms.txt" href="${baseUrl}/llms.txt">
   <link rel="icon" href="/favicon.ico" sizes="any">
   <script>${HEAD_NAV_SCRIPT}</script>
   <link rel="preload" href="/assets/fonts/fraunces-normal-pl.woff2" as="font" type="font/woff2" crossorigin="anonymous">
   <link rel="preload" href="/assets/fonts/inter-normal-pl.woff2" as="font" type="font/woff2" crossorigin="anonymous">
   <link rel="stylesheet" href="/assets/fonts.css?v=75203cbb7a14">
-  <link rel="stylesheet" href="/assets/articles.css?v=20261222">${analyticsTags}
+  <link rel="stylesheet" href="/assets/articles.css?v=20261223">${analyticsTags}
   ${extraHead}
 </head>
 <body class="${escapeAttr(bodyClass)}">
@@ -2361,25 +2621,39 @@ function renderArticle(article, articles, { baseUrl = DEFAULT_BASE_URL, nowMs = 
   const ogImageAlt = article.metadata?.og_image_alt || featuredImg?.alt || "";
   const published = isoDate(articleDate(article));
   const modified = [published, isoDate(article.updated_at)].filter(Boolean).sort().at(-1) || "";
+  const showUpdatedDate = Boolean(published && modified && modified.slice(0, 10) > published.slice(0, 10));
   const breadcrumbs = articleBreadcrumbs(article, baseUrl);
   const tocBlock = renderToc(toc);
+  const tagsList = extractTags(article);
   const tags = renderTags(article);
+  const keyFactsBlock = renderKeyFacts(article);
   const companion = renderCompanionLinks(article);
   const related = renderRelated(article, articles, nowMs);
   const category = article.metadata?.category ? String(article.metadata.category).trim() : "";
+  const articleSection = category || tagsList[0] || "Historia";
   const shareUrl = encodeURIComponent(articleUrl(article, baseUrl));
   const shareText = encodeURIComponent(article.title);
-  const videoSchema = articleVideoJsonLd(article, contentHtml, description, published, baseUrl);
-  const faqSchema = articleFaqJsonLd(article, baseUrl);
   const authorName = article.metadata?.author_name || "Grzegorz Stuczyński";
 
   const extraSchemas = [
-    articleJsonLd(article, description, image, published, modified, baseUrl),
-    breadcrumbs.schema,
-    videoSchema,
-    faqSchema,
+    `<meta name="author" content="${escapeAttr(authorName)}">`,
+    `<meta property="article:author" content="${escapeAttr(`${baseUrl}/o-projekcie#autor`)}">`,
+    `<meta property="article:section" content="${escapeAttr(articleSection)}">`,
+    ...tagsList.map((tag) => `<meta property="article:tag" content="${escapeAttr(tag)}">`),
     published ? `<meta property="article:published_time" content="${escapeAttr(published)}">` : "",
     modified ? `<meta property="article:modified_time" content="${escapeAttr(modified)}">` : "",
+    articleGraphJsonLd({
+      article,
+      description,
+      image,
+      published,
+      modified,
+      sanitizedHtml: sanitized,
+      contentHtml,
+      articleSection,
+      breadcrumbNode: breadcrumbs.node,
+      baseUrl,
+    }),
   ]
     .filter(Boolean)
     .join("\n  ");
@@ -2404,13 +2678,17 @@ function renderArticle(article, articles, { baseUrl = DEFAULT_BASE_URL, nowMs = 
     <h1>${bindPolishPrepositions(escapeHtml(article.title))}</h1>
     ${article.excerpt ? `<p class="article-standfirst">${bindPolishPrepositions(escapeHtml(article.excerpt))}</p>` : ""}
     <div class="article-meta">
-      ${published ? `<time datetime="${escapeAttr(published)}">${escapeHtml(formatDate(published))}</time>` : ""}
+      ${published ? `<time datetime="${escapeAttr(published)}">${escapeHtml(formatDate(published))}</time>` : ""}${
+        showUpdatedDate
+          ? `\n      <span class="dot" aria-hidden="true"></span>\n      <span>Zaktualizowano: <time datetime="${escapeAttr(modified)}">${escapeHtml(formatDate(modified))}</time></span>`
+          : ""
+      }
       <span class="dot" aria-hidden="true"></span>
       <span>${escapeHtml(readingLabel(article))}</span>
     </div>
     ${tags}
-    <p class="editorial-note">Autor: <a href="/o-projekcie#autor">${escapeHtml(authorName)}</a> · Świadek Dziejów · <a href="https://www.youtube.com/@swiadek_dziejow" target="_blank" rel="noopener noreferrer" data-sd-goal="outbound_youtube_click" data-sd-video="channel" data-sd-placement="article_head">Kanał YouTube</a> · <a href="/o-projekcie#kontakt">Zgłoś uwagę do tekstu</a></p>
-  </header>
+    <p class="editorial-note">Autor: <a href="/o-projekcie#autor">${escapeHtml(authorName)}</a> · Świadek Dziejów · <a href="/o-projekcie#zrodla">Metodologia i źródła</a> · <a href="https://www.youtube.com/@swiadek_dziejow" target="_blank" rel="noopener noreferrer" data-sd-goal="outbound_youtube_click" data-sd-video="channel" data-sd-placement="article_head">Kanał YouTube</a> · <a href="/o-projekcie#kontakt">Zgłoś uwagę do tekstu</a></p>
+  </header>${keyFactsBlock}
   <div class="article-body wrap${tocBlock ? " has-toc" : ""}">
     ${tocBlock ? `<div class="toc-col">${tocBlock}</div>` : ""}
     <div class="content">${contentHtml}<p class="end-mark" aria-hidden="true">❧</p></div>
@@ -2463,30 +2741,55 @@ function feedPayload(articles, { baseUrl = DEFAULT_BASE_URL, nowMs = Date.now() 
   };
 }
 
+function guessImageMimeType(url) {
+  const clean = String(url || "").split(/[?#]/)[0].toLowerCase();
+  if (clean.endsWith(".webp")) return "image/webp";
+  if (clean.endsWith(".png")) return "image/png";
+  if (clean.endsWith(".avif")) return "image/avif";
+  if (clean.endsWith(".gif")) return "image/gif";
+  return "image/jpeg";
+}
+
 function feedXml(articles, { baseUrl = DEFAULT_BASE_URL, nowMs = Date.now() } = {}) {
-  const items = publicArticles(articles, nowMs)
+  const pub = publicArticles(articles, nowMs);
+  const latestIso = latestPublicLastmod(articles, nowMs);
+  const buildDateObj = latestIso ? new Date(latestIso) : new Date(nowMs);
+  const lastBuildDate = !Number.isNaN(buildDateObj.getTime()) ? buildDateObj.toUTCString() : new Date(nowMs).toUTCString();
+
+  const items = pub
     .slice(0, 20)
     .map((article) => {
       const url = articleUrl(article, baseUrl);
       const rawDate = articleDate(article) || article.updated_at;
       const parsedDate = rawDate ? new Date(rawDate) : null;
       const pubDate = parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate.toUTCString() : "";
+      const authorName = article.metadata?.author_name || "Grzegorz Stuczyński";
+      const tags = extractTags(article);
+      const cover = resolveCardCover(article);
+      const enclosureUrl = cover.src ? absoluteUrl(cover.src, baseUrl) : "";
+      const enclosureTag = enclosureUrl
+        ? `\n    <enclosure url="${escapeAttr(enclosureUrl)}" length="0" type="${escapeAttr(guessImageMimeType(enclosureUrl))}"/>`
+        : "";
+      const categoryTags = tags.map((tag) => `\n    <category>${escapeHtml(tag)}</category>`).join("");
       return `  <item>
     <title>${escapeHtml(article.title)}</title>
     <link>${escapeHtml(url)}</link>
     <guid isPermaLink="true">${escapeHtml(url)}</guid>${pubDate ? `\n    <pubDate>${escapeHtml(pubDate)}</pubDate>` : ""}
-    <description>${escapeHtml(article.excerpt || stripTags(article.content_html).slice(0, 280))}</description>
+    <dc:creator>${escapeHtml(authorName)}</dc:creator>${categoryTags}
+    <description>${escapeHtml(article.excerpt || stripTags(article.content_html).slice(0, 280))}</description>${enclosureTag}
   </item>`;
     })
     .join("\n");
 
   return `<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0">
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/">
 <channel>
   <title>Świadek Dziejów – artykuły historyczne</title>
-  <link>${baseUrl}${ARTICLES_PATH}</link>
+  <link>${escapeHtml(`${baseUrl}${ARTICLES_PATH}`)}</link>
+  <atom:link href="${escapeHtml(`${baseUrl}${ARTICLES_PATH}/feed.xml`)}" rel="self" type="application/rss+xml"/>
   <description>Dłuższe artykuły historyczne Świadka Dziejów.</description>
   <language>pl-PL</language>
+  <lastBuildDate>${escapeHtml(lastBuildDate)}</lastBuildDate>
 ${items}
 </channel>
 </rss>`;
@@ -2529,15 +2832,31 @@ ${body}
 </urlset>`;
 }
 
+function extractMaxSitemapLastmod(xmlContent) {
+  const dates = [];
+  for (const m of String(xmlContent || "").matchAll(/<lastmod>\s*([^<\s]+)\s*<\/lastmod>/gi)) {
+    const raw = m[1].trim();
+    if (!/^\d{4}-\d{2}-\d{2}(?:T[0-9:.+-]+Z?)?$/i.test(raw)) continue;
+    const ms = Date.parse(raw);
+    if (Number.isFinite(ms)) {
+      dates.push({ raw, ms });
+    }
+  }
+  if (!dates.length) return "";
+  dates.sort((a, b) => a.ms - b.ms || a.raw.localeCompare(b.raw));
+  return dates.at(-1).raw;
+}
+
 function sitemapIndexXml(
   articles,
-  { baseUrl = DEFAULT_BASE_URL, nowMs = Date.now(), staticLastmod = "2026-12-01" } = {},
+  { baseUrl = DEFAULT_BASE_URL, nowMs = Date.now(), staticLastmods = {} } = {},
 ) {
   const articlesLastmod = latestPublicLastmod(articles, nowMs);
   const entries = [
-    { loc: `${baseUrl}/sitemap-pages.xml`, lastmod: staticLastmod },
-    { loc: `${baseUrl}/historia-polski/sitemap-historia-polski.xml`, lastmod: staticLastmod },
-    { loc: `${baseUrl}/historia-technologii/sitemap.xml`, lastmod: staticLastmod },
+    ...STATIC_SITEMAP_FILES.map(({ locPath }) => ({
+      loc: `${baseUrl}${locPath}`,
+      lastmod: staticLastmods[locPath] || "",
+    })),
     { loc: `${baseUrl}${ARTICLES_PATH}/sitemap.xml`, lastmod: articlesLastmod },
   ];
 
@@ -2552,6 +2871,407 @@ function sitemapIndexXml(
 <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${body}
 </sitemapindex>\n`;
+}
+
+/* ----------------------------------------------------------------------------
+ * GEO / AI Search endpoints: htmlToMarkdown, /llms.txt and /llms-full.txt
+ * ------------------------------------------------------------------------- */
+
+function neutralizeMarkdownHtml(text) {
+  return String(text || "")
+    .replace(/<(?=\/?(?:script|style|iframe|noscript)\b)/gi, "&lt;")
+    .replace(/\u00A0/g, " ");
+}
+
+function inlineHtmlToMarkdown(fragment, baseUrl = DEFAULT_BASE_URL) {
+  let out = String(fragment || "");
+  out = out.replace(/<br\s*\/?>/gi, "  \n");
+  out = out.replace(
+    /<a\b[^>]*\bhref\s*=\s*(["'])([\s\S]*?)\1[^>]*>([\s\S]*?)<\/a>/gi,
+    (_, _q, rawHref, inner) => {
+      const label = normalizeTypography(decodeEntitiesDeep(stripTags(inner))).replace(/\s+/g, " ").trim();
+      const abs = absoluteUrl(rawHref, baseUrl);
+      if (!label) return abs || "";
+      if (!abs) return label;
+      if (label === abs) return abs;
+      return `[${label}](${abs})`;
+    },
+  );
+  out = out.replace(/<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi, (_, inner) => {
+    const clean = inlineHtmlToMarkdown(inner, baseUrl).trim();
+    return clean ? `**${clean}**` : "";
+  });
+  out = out.replace(/<(?:em|i)\b[^>]*>([\s\S]*?)<\/(?:em|i)>/gi, (_, inner) => {
+    const clean = inlineHtmlToMarkdown(inner, baseUrl).trim();
+    return clean ? `*${clean}*` : "";
+  });
+  out = out.replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_, inner) => {
+    const clean = decodeEntitiesDeep(stripTags(inner)).replace(/`/g, "'").trim();
+    return clean ? `\`${clean}\`` : "";
+  });
+  out = out.replace(/<[^>]+>/g, " ");
+  out = normalizeTypography(decodeEntitiesDeep(out));
+  return neutralizeMarkdownHtml(out).replace(/[ \t]{2,}/g, " ").trim();
+}
+
+export function htmlToMarkdown(rawHtml, { baseUrl = DEFAULT_BASE_URL, headingOffset = 2 } = {}) {
+  // Strip non-content / executable blocks before sanitizing & converting
+  let html = String(rawHtml || "")
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
+    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, "")
+    .replace(/<nav\b[^>]*>[\s\S]*?<\/nav>/gi, "")
+    .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, "");
+
+  html = sanitizeHtml(html);
+
+  // 1) Convert YouTube embeds (<figure> with iframe, standalone iframe) to clean watch URLs
+  html = html.replace(/<figure\b[^>]*>([\s\S]*?)<\/figure>/gi, (match, inner) => {
+    const iframeMatch = inner.match(/<iframe\b([^>]*)><\/iframe>/i);
+    if (iframeMatch) {
+      const srcMatch = iframeMatch[1].match(/\bsrc\s*=\s*(["'])([\s\S]*?)\1/i);
+      const yt = srcMatch ? extractYouTubeInfo(srcMatch[2]) : null;
+      if (yt) {
+        const figcapMatch = inner.match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i);
+        const titleMatch = iframeMatch[1].match(/\btitle\s*=\s*(["'])([\s\S]*?)\1/i);
+        const cap = cleanVideoCaption(figcapMatch ? stripTags(figcapMatch[1]) : titleMatch ? stripTags(titleMatch[2]) : "");
+        const watchUrl = `https://www.youtube.com/watch?v=${yt.id}${yt.start ? `&t=${yt.start}` : ""}`;
+        return `\n\nFilm YouTube${cap ? ` (${cap})` : ""}: ${watchUrl}\n\n`;
+      }
+    }
+    const figcapMatch = inner.match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i);
+    if (figcapMatch) {
+      const cap = inlineHtmlToMarkdown(figcapMatch[1], baseUrl);
+      return cap ? `\n\n*Ilustracja: ${cap}*\n\n` : "\n\n";
+    }
+    const imgAltMatch = inner.match(/<img\b[^>]*\balt\s*=\s*(["'])([\s\S]*?)\1/i);
+    if (imgAltMatch) {
+      const alt = normalizeTypography(decodeEntitiesDeep(imgAltMatch[2])).replace(/\s+/g, " ").trim();
+      return alt ? `\n\n*Ilustracja: ${alt}*\n\n` : "\n\n";
+    }
+    return "\n\n";
+  });
+
+  html = html.replace(/<iframe\b([^>]*)><\/iframe>/gi, (_, attrs) => {
+    const srcMatch = attrs.match(/\bsrc\s*=\s*(["'])([\s\S]*?)\1/i);
+    const yt = srcMatch ? extractYouTubeInfo(srcMatch[2]) : null;
+    if (!yt) return "";
+    const titleMatch = attrs.match(/\btitle\s*=\s*(["'])([\s\S]*?)\1/i);
+    const cap = cleanVideoCaption(titleMatch ? stripTags(titleMatch[2]) : "");
+    const watchUrl = `https://www.youtube.com/watch?v=${yt.id}${yt.start ? `&t=${yt.start}` : ""}`;
+    return `\n\nFilm YouTube${cap ? ` (${cap})` : ""}: ${watchUrl}\n\n`;
+  });
+
+  // 2) Tables -> Markdown pipe tables
+  html = html.replace(/<table\b[^>]*>([\s\S]*?)<\/table>/gi, (_, tableInner) => {
+    const rows = [];
+    for (const tr of tableInner.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
+      const cells = [];
+      for (const cell of tr[1].matchAll(/<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/gi)) {
+        cells.push(inlineHtmlToMarkdown(cell[1], baseUrl).replace(/\|/g, "\\|").replace(/\n+/g, " "));
+      }
+      if (cells.length) rows.push(cells);
+    }
+    if (!rows.length) return "";
+    const colCount = Math.max(...rows.map((r) => r.length));
+    const padRow = (r) => {
+      const padded = [...r];
+      while (padded.length < colCount) padded.push("");
+      return `| ${padded.join(" | ")} |`;
+    };
+    const header = padRow(rows[0]);
+    const sep = `| ${Array(colCount).fill("---").join(" | ")} |`;
+    const body = rows.slice(1).map(padRow);
+    return `\n\n${[header, sep, ...body].join("\n")}\n\n`;
+  });
+
+  // 3) Details / Summary blocks
+  html = html.replace(/<details\b[^>]*>([\s\S]*?)<\/details>/gi, (_, inner) => {
+    const sumMatch = inner.match(/<summary\b[^>]*>([\s\S]*?)<\/summary>/i);
+    const summary = sumMatch ? inlineHtmlToMarkdown(sumMatch[1], baseUrl) : "";
+    const rest = sumMatch ? inner.replace(sumMatch[0], "") : inner;
+    const body = inlineHtmlToMarkdown(rest, baseUrl);
+    return `\n\n${summary ? `**${summary}**\n\n` : ""}${body}\n\n`;
+  });
+
+  // 4) Blockquotes
+  html = html.replace(/<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/gi, (_, inner) => {
+    const text = inlineHtmlToMarkdown(inner, baseUrl);
+    if (!text) return "";
+    const quoted = text
+      .split(/\n+/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => `> ${line}`)
+      .join("\n");
+    return `\n\n${quoted}\n\n`;
+  });
+
+  // 5) Ordered and unordered lists
+  html = html.replace(/<ol\b[^>]*>([\s\S]*?)<\/ol>/gi, (_, inner) => {
+    let idx = 0;
+    const items = [];
+    for (const li of inner.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)) {
+      const text = inlineHtmlToMarkdown(li[1], baseUrl).replace(/\n+/g, " ");
+      if (text) {
+        idx += 1;
+        items.push(`${idx}. ${text}`);
+      }
+    }
+    return items.length ? `\n\n${items.join("\n")}\n\n` : "";
+  });
+
+  html = html.replace(/<ul\b[^>]*>([\s\S]*?)<\/ul>/gi, (_, inner) => {
+    const items = [];
+    for (const li of inner.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)) {
+      const text = inlineHtmlToMarkdown(li[1], baseUrl).replace(/\n+/g, " ");
+      if (text) items.push(`- ${text}`);
+    }
+    return items.length ? `\n\n${items.join("\n")}\n\n` : "";
+  });
+
+  // 6) Headings
+  html = html.replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, lvl, inner) => {
+    const text = inlineHtmlToMarkdown(inner, baseUrl).replace(/\n+/g, " ");
+    if (!text) return "";
+    const depth = Math.min(6, Math.max(1, Number(lvl) + headingOffset));
+    return `\n\n${"#".repeat(depth)} ${text}\n\n`;
+  });
+
+  // 7) Horizontal rules & paragraphs
+  html = html.replace(/<hr\s*\/?>/gi, "\n\n---\n\n");
+  html = html.replace(/<p\b[^>]*>([\s\S]*?)<\/p>/gi, (_, inner) => {
+    const text = inlineHtmlToMarkdown(inner, baseUrl);
+    return text ? `\n\n${text}\n\n` : "";
+  });
+
+  // 8) Convert any remaining top-level inline markup without stripping literal "< ... >" math expressions
+  html = html
+    .replace(/<\/?(?:div|section|article|header|footer|aside|main|span)\b[^>]*>/gi, "\n")
+    .replace(/<br\s*\/?>/gi, "  \n")
+    .replace(
+      /<a\b[^>]*\bhref\s*=\s*(["'])([\s\S]*?)\1[^>]*>([\s\S]*?)<\/a>/gi,
+      (_, _q, rawHref, inner) => {
+        const label = normalizeTypography(decodeEntitiesDeep(stripTags(inner))).replace(/\s+/g, " ").trim();
+        const abs = absoluteUrl(rawHref, baseUrl);
+        if (!label) return abs || "";
+        if (!abs) return label;
+        if (label === abs) return abs;
+        return `[${label}](${abs})`;
+      },
+    )
+    .replace(/<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi, (_, inner) => {
+      const clean = inlineHtmlToMarkdown(inner, baseUrl).trim();
+      return clean ? `**${clean}**` : "";
+    })
+    .replace(/<(?:em|i)\b[^>]*>([\s\S]*?)<\/(?:em|i)>/gi, (_, inner) => {
+      const clean = inlineHtmlToMarkdown(inner, baseUrl).trim();
+      return clean ? `*${clean}*` : "";
+    })
+    .replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_, inner) => {
+      const clean = decodeEntitiesDeep(stripTags(inner)).replace(/`/g, "'").trim();
+      return clean ? `\`${clean}\`` : "";
+    })
+    .replace(/<\/?[a-z][a-z0-9:-]*(?:\s[^>]*)?\/?>/gi, " ");
+  html = normalizeTypography(decodeEntitiesDeep(html));
+
+  return neutralizeMarkdownHtml(html)
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function moduleCanonicalUrl(mod, baseUrl) {
+  if (mod.url) return mod.url;
+  return `${baseUrl}${mod.path}`;
+}
+
+export function renderLlmsTxt(articles, { baseUrl = DEFAULT_BASE_URL, nowMs = Date.now() } = {}) {
+  const pub = publicArticles(articles, nowMs);
+  const lines = [
+    `# ${SITE_IDENTITY.name}`,
+    "",
+    `> ${SITE_IDENTITY.summary}`,
+    "",
+    `- Autor: ${SITE_IDENTITY.author} (${baseUrl}${SITE_IDENTITY.authorPath})`,
+    `- Język: ${SITE_IDENTITY.language}`,
+    `- Metodologia i źródła: ${baseUrl}${SITE_IDENTITY.sourcesPath}`,
+    `- Prywatność (bez plików cookie): ${baseUrl}${SITE_IDENTITY.privacyPath}`,
+    "",
+    "## Metodologia i transparentność redakcyjna",
+    "",
+    SITE_IDENTITY.methodology,
+    "",
+    `- [Opowieść a świadectwo historyczne – zasady źródłowe](${baseUrl}${SITE_IDENTITY.sourcesPath}): Wyjaśnienie roli fikcyjnego narratora oraz sposobu weryfikacji faktów w oparciu o literaturę naukową, archiwa i muzea.`,
+    `- [Warsztat czytania źródeł „Skąd to wiemy?”](${baseUrl}/warsztat-historyczny): Praktyczny zestaw pytań do krytycznej oceny twierdzeń i źródeł historycznych.`,
+    "",
+    "## Aplikacje i moduły interaktywne",
+    "",
+    ...INTERACTIVE_MODULES.map((mod) => `- [${mod.title}](${moduleCanonicalUrl(mod, baseUrl)}): ${mod.summary}`),
+    "",
+    `## Artykuły historyczne (${pub.length})`,
+    "",
+  ];
+
+  if (pub.length) {
+    for (const article of pub) {
+      const url = articleUrl(article, baseUrl);
+      const category = article.metadata?.category ? String(article.metadata.category).trim() : "";
+      const nonDefaultCategory = category && !/^historia/i.test(category) && !/^artykuł historyczny$/i.test(category);
+      const catSuffix = nonDefaultCategory ? ` [${category}]` : "";
+      const excerpt = normalizeTypography(
+        article.excerpt || trimMetaDescription(stripTags(article.content_html), 180) || "",
+      )
+        .replace(/\s+/g, " ")
+        .trim();
+      lines.push(`- [${article.title}](${url})${catSuffix}${excerpt ? `: ${excerpt}` : ""}`);
+    }
+  } else {
+    lines.push("- Brak opublikowanych artykułów.");
+  }
+
+  lines.push(
+    "",
+    `## Historia Polski (${HISTORIA_POLSKI_CHAPTERS.length} rozdziały, V–X w. – 1989)`,
+    "",
+    ...HISTORIA_POLSKI_CHAPTERS.map(
+      (ch) => `- [${ch.title}](${baseUrl}/historia-polski/${ch.slug}/): ${ch.summary}`,
+    ),
+    "",
+    `## Historia Technologii (${HISTORIA_TECHNOLOGII_EPOCHS.length} epok)`,
+    "",
+    ...HISTORIA_TECHNOLOGII_EPOCHS.map(
+      (ep) => `- [${ep.title}](${baseUrl}/historia-technologii/${ep.slug}): ${ep.summary}`,
+    ),
+    "",
+    "## Formaty maszynowe i kanały",
+    "",
+    `- [Pełny korpus Markdown (llms-full.txt)](${baseUrl}/llms-full.txt): Kompletny opis portalu oraz pełne treści opublikowanych artykułów z kluczowymi faktami, FAQ i bibliografią w czystym Markdown.`,
+    `- [Mapa witryny (sitemap.xml)](${baseUrl}/sitemap.xml): Dynamiczny indeks wszystkich pod-map XML portalu.`,
+    `- [Kanał RSS 2.0 artykułów (feed.xml)](${baseUrl}${ARTICLES_PATH}/feed.xml): Bieżące publikacje z metadanymi autora, kategoriami i okładkami.`,
+    `- [Kanał JSON artykułów (feed.json)](${baseUrl}${ARTICLES_PATH}/feed.json): Najnowsze publikacje w formacie JSON.`,
+    `- [YouTube @swiadek_dziejow](https://www.youtube.com/@swiadek_dziejow): Oficjalny kanał wideo Świadka Dziejów.`,
+    "",
+  );
+
+  return neutralizeMarkdownHtml(lines.join("\n"));
+}
+
+export function renderLlmsFullTxt(articles, { baseUrl = DEFAULT_BASE_URL, nowMs = Date.now() } = {}) {
+  const pub = publicArticles(articles, nowMs);
+  const sections = [
+    `# ${SITE_IDENTITY.name} – pełny korpus wiedzy (llms-full.txt)`,
+    "",
+    `> ${SITE_IDENTITY.summary}`,
+    "",
+    "## Tożsamość i metodologia",
+    "",
+    `- Portal: ${baseUrl}/`,
+    `- Autor: ${SITE_IDENTITY.author} (${baseUrl}${SITE_IDENTITY.authorPath})`,
+    `- Zasady źródłowe: ${baseUrl}${SITE_IDENTITY.sourcesPath}`,
+    `- Język: ${SITE_IDENTITY.language}`,
+    `- Zakres tematyczny: ${SITE_IDENTITY.knowsAbout.join(", ")}`,
+    `- Profile oficjalne: ${SITE_IDENTITY.sameAs.join(", ")}`,
+    "",
+    SITE_IDENTITY.methodology,
+    "",
+    "## Aplikacje i moduły interaktywne",
+    "",
+    ...INTERACTIVE_MODULES.map((mod) => `- **${mod.title}** (${moduleCanonicalUrl(mod, baseUrl)}): ${mod.summary}`),
+    "",
+    `## Historia Polski – ${HISTORIA_POLSKI_CHAPTERS.length} rozdziały (V–X w. – 1989)`,
+    "",
+    ...HISTORIA_POLSKI_CHAPTERS.map(
+      (ch, idx) => `${idx + 1}. **${ch.title}** (${baseUrl}/historia-polski/${ch.slug}/) – ${ch.summary}`,
+    ),
+    "",
+    `## Historia Technologii – ${HISTORIA_TECHNOLOGII_EPOCHS.length} epok`,
+    "",
+    ...HISTORIA_TECHNOLOGII_EPOCHS.map(
+      (ep, idx) => `${idx + 1}. **${ep.title}** (${baseUrl}/historia-technologii/${ep.slug}) – ${ep.summary}`,
+    ),
+    "",
+    `## Pełne teksty artykułów (${pub.length})`,
+    "",
+  ];
+
+  for (const article of pub) {
+    const media = articleMedia(article);
+    const sanitized = sanitizeHtml(media.html);
+    const url = articleUrl(article, baseUrl);
+    const published = isoDate(articleDate(article));
+    const modified = [published, isoDate(article.updated_at)].filter(Boolean).sort().at(-1) || "";
+    const authorName = article.metadata?.author_name || "Grzegorz Stuczyński";
+    const tags = extractTags(article);
+    const category = article.metadata?.category ? String(article.metadata.category).trim() : "";
+    const articleSection = category || tags[0] || "Historia";
+    const ytIds = extractAllYouTubeIds(sanitized);
+    const primaryYt = extractPrimaryYouTubeId(article, sanitized);
+    const allYt = [...new Set([primaryYt, ...ytIds].filter(Boolean))];
+    const keyFacts = Array.isArray(article.metadata?.key_facts)
+      ? article.metadata.key_facts.filter((f) => typeof f === "string" && f.trim()).slice(0, 8)
+      : [];
+    const faq = Array.isArray(article.metadata?.faq)
+      ? article.metadata.faq.filter(
+          (e) => e && typeof e.question === "string" && e.question.trim() && typeof e.answer === "string" && e.answer.trim(),
+        )
+      : [];
+    const explicitSources = Array.isArray(article.metadata?.sources) ? article.metadata.sources : [];
+    const bodyMd = htmlToMarkdown(sanitized, { baseUrl, headingOffset: 2 });
+
+    sections.push(`### ${article.title}`, "");
+    sections.push(`- URL: ${url}`);
+    if (published) sections.push(`- Data publikacji: ${published}`);
+    if (published && modified && modified.slice(0, 10) > published.slice(0, 10)) {
+      sections.push(`- Data aktualizacji: ${modified}`);
+    }
+    sections.push(`- Autor: ${authorName}`);
+    sections.push(`- Kategoria: ${articleSection}`);
+    if (tags.length) sections.push(`- Tagi: ${tags.join(", ")}`);
+    if (allYt.length) {
+      sections.push(`- Wideo YouTube: ${allYt.map((id) => `https://www.youtube.com/watch?v=${id}`).join(", ")}`);
+    }
+    if (article.excerpt) {
+      sections.push("", `> ${normalizeTypography(article.excerpt).replace(/\s+/g, " ").trim()}`);
+    }
+
+    if (keyFacts.length) {
+      sections.push("", "#### Najważniejsze fakty", "");
+      for (const fact of keyFacts) {
+        sections.push(`- ${normalizeTypography(fact.trim())}`);
+      }
+    }
+
+    if (bodyMd) {
+      sections.push("", bodyMd);
+    }
+
+    if (faq.length) {
+      sections.push("", "#### Najczęstsze pytania (FAQ)", "");
+      for (const entry of faq) {
+        sections.push(`- **${normalizeTypography(entry.question.trim())}** ${normalizeTypography(entry.answer.trim())}`);
+      }
+    }
+
+    if (explicitSources.length) {
+      sections.push("", "#### Źródła (metadane)", "");
+      for (const src of explicitSources) {
+        if (typeof src === "string" && src.trim()) {
+          sections.push(`- ${normalizeTypography(src.trim())}`);
+        } else if (src && typeof src === "object") {
+          const title = typeof src.title === "string" ? normalizeTypography(src.title.trim()) : "";
+          const safeSrcUrl = typeof src.url === "string" ? absoluteUrl(src.url, baseUrl) : "";
+          if (title && safeSrcUrl) sections.push(`- [${title}](${safeSrcUrl})`);
+          else if (title) sections.push(`- ${title}`);
+          else if (safeSrcUrl) sections.push(`- ${safeSrcUrl}`);
+        }
+      }
+    }
+
+    sections.push("", "---", "");
+  }
+
+  return neutralizeMarkdownHtml(sections.join("\n"));
 }
 
 /* ----------------------------------------------------------------------------
@@ -2795,7 +3515,9 @@ export function createCmsServer(options = {}) {
   const rollupLockFile = `${rollupFile}.lock`;
   const baseUrl = String(options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
   const cmsSecret = String(options.cmsSecret ?? process.env.MUMRO_CMS_SECRET ?? "");
-  const staticLastmod = String(options.sitemapStaticLastmod ?? process.env.SITEMAP_STATIC_LASTMOD ?? "2026-12-01");
+  const htmlDir = String(options.htmlDir ?? process.env.SITE_HTML_DIR ?? DEFAULT_HTML_DIR).trim() || DEFAULT_HTML_DIR;
+  const fallbackStaticLastmod = String(options.sitemapStaticLastmod ?? process.env.SITEMAP_STATIC_LASTMOD ?? "").trim();
+  const staticSitemapCache = new Map();
   const nowFn = typeof options.nowFn === "function" ? options.nowFn : () => Date.now();
   const metricsFlushMs = Math.max(
     0,
@@ -3188,6 +3910,28 @@ export function createCmsServer(options = {}) {
     return true;
   }
 
+  async function resolveStaticSitemapLastmods() {
+    const out = {};
+    for (const { locPath, relFile } of STATIC_SITEMAP_FILES) {
+      const fullPath = path.join(htmlDir, relFile);
+      try {
+        const stat = await fs.stat(fullPath);
+        const cached = staticSitemapCache.get(fullPath);
+        if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+          out[locPath] = cached.lastmod;
+          continue;
+        }
+        const xmlText = await fs.readFile(fullPath, "utf8");
+        const maxDate = extractMaxSitemapLastmod(xmlText) || stat.mtime.toISOString().slice(0, 10);
+        staticSitemapCache.set(fullPath, { mtimeMs: stat.mtimeMs, size: stat.size, lastmod: maxDate });
+        out[locPath] = maxDate;
+      } catch {
+        out[locPath] = fallbackStaticLastmod;
+      }
+    }
+    return out;
+  }
+
   async function handlePublic(req, res, url, pathname) {
     if (req.method !== "GET" && req.method !== "HEAD") {
       res.setHeader("Allow", "GET, HEAD");
@@ -3200,16 +3944,50 @@ export function createCmsServer(options = {}) {
 
     if (pathname === "/sitemap.xml") {
       if (redirectCanonical(res, url, pathname)) return;
+      const staticLastmods = await resolveStaticSitemapLastmods();
+      const staticSig = STATIC_SITEMAP_FILES.map(({ locPath }) => staticLastmods[locPath] || "").join("|");
       const xml = getCachedRender(
-        "sitemap-index.xml",
+        `sitemap-index.xml:${staticSig}`,
         articles,
-        () => sitemapIndexXml(articles, { baseUrl, nowMs, staticLastmod }),
+        () => sitemapIndexXml(articles, { baseUrl, nowMs, staticLastmods }),
         nowMs,
       );
       sendCached(req, res, {
         contentType: "application/xml; charset=utf-8",
         body: xml,
         cacheControl: "public, max-age=600",
+      });
+      return;
+    }
+
+    if (pathname === "/llms.txt") {
+      if (redirectCanonical(res, url, pathname)) return;
+      const md = getCachedRender(
+        "llms.txt",
+        articles,
+        () => renderLlmsTxt(articles, { baseUrl, nowMs }),
+        nowMs,
+      );
+      sendCached(req, res, {
+        contentType: "text/markdown; charset=utf-8",
+        body: md,
+        cacheControl: "public, max-age=600, stale-while-revalidate=3600",
+      });
+      return;
+    }
+
+    if (pathname === "/llms-full.txt") {
+      if (redirectCanonical(res, url, pathname)) return;
+      const md = getCachedRender(
+        "llms-full.txt",
+        articles,
+        () => renderLlmsFullTxt(articles, { baseUrl, nowMs }),
+        nowMs,
+      );
+      sendCached(req, res, {
+        contentType: "text/markdown; charset=utf-8",
+        body: md,
+        cacheControl: "public, max-age=1800, stale-while-revalidate=3600",
       });
       return;
     }
@@ -3356,7 +4134,13 @@ export function createCmsServer(options = {}) {
         return;
       }
 
-      if (pathname === "/sitemap.xml" || pathname === ARTICLES_PATH || pathname.startsWith(`${ARTICLES_PATH}/`)) {
+      if (
+        pathname === "/sitemap.xml" ||
+        pathname === "/llms.txt" ||
+        pathname === "/llms-full.txt" ||
+        pathname === ARTICLES_PATH ||
+        pathname.startsWith(`${ARTICLES_PATH}/`)
+      ) {
         await handlePublic(req, res, url, pathname);
         return;
       }
