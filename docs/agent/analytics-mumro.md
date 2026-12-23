@@ -132,3 +132,14 @@ Weryfikacja wykonana bez modyfikacji danych produkcyjnych Mumro:
 1. **`ArticleJob #27` (`2026-11-28`, `strategy:run:55:article`)**: agent wyszukujący źródła wybrał 3 pliki PDF po HTTP (`polska1918-89.pl/pdf/*.pdf`), wyekstrahował nagłówek autora PDF (`"SEBASTIAN LIGARSKI, IPN SZCZECIN"`) jako roboczy tytuł zadania, a krok `editorial_revision` (`deepseek-flash`) osiągnął pułap `output_tokens = 16 292 / 16 384` (`99,4%`), urywając odpowiedź przed domknięciem weryfikatora redakcyjnego (`status="failed"`, `error=null`).
 2. **`Schedule #2` / `Draft #56` (`held:insufficient_verified_window_sources`)**: harmonogram miał ustawione `delivery_mode="draft_only"` oraz okno `lookback_days=0, lookahead_days=7`; uruchomienie 25 XI prawidłowo wstrzymało publikację, ponieważ wyszukiwarka zwróciła źródła spoza okna lub niskiej jakości (`studocu.id`, YouTube Shorts, artykuły z 11–22 XI).
 3. **`Drafts #44 i #48` (`cms_delivery_state="blocked"`, `last_publish_error=null`)**: szkice wygenerowano bez aktywnej flagi autoryzacji automatycznej publikacji (`cms_authorization=null`), a ilustracja `MediaAsset #1851` w szkicu `#48` posiada `moderation_status="review_required"` — wymaga zatwierdzenia przez właściciela w interfejsie Mumro przed wysyłką do `/api/mumro/articles`.
+
+---
+
+## 7. Aktualizacja po audycie `2026-12-22` (`#37`, `#40`, satelity i rezerwa PartyStage)
+
+1. **Jednolity kontrakt endpointu**: jedynym i kanonicznym endpointem first-party rollupu w CMS jest `POST/GET /api/mumro/article-metrics` (starsze wpisy w dokumentacji z 1 XII zostały poprawione).
+2. **Wykryte luki wymagające naprawy w Fazie 2 (`#37`, `#40`)**:
+   - Sprawdzenie sygnału Global Privacy Control musi używać standardowego `navigator.globalPrivacyControl === true` (nie `window.globalPrivacyControl`).
+   - Zewnętrzny skrypt `https://app.mumro.io/api/website-analytics/script.js` ignoruje obecnie `DNT`/`GPC`/boty i zapisuje identyfikatory bezwarunkowo — zgłoszenie po stronie `RolePlayingTech/mumro` oraz minimalizacja przekazywanego URL/referrera po stronie `sd-analytics.js` (`#40`).
+   - Aplikacje satelitarne (`historia-polski` → `HTTP 422`, `milionerzy-1923` → brak DNT/GPC/`vid`/`sid`, `historia-technologii`/`wielki-trebusz` → niezgodny klucz UTM `sessionStorage`) wymagają wyrównania do wspólnego klucza `mumro_wa_utm_<host>` i schematu zero-PII `POST /api/mumro/article-metrics`.
+3. **Budżet kluczy Mumro pod przyszłą integrację PartyStage (`HOLD`)**: obecnie aktywnych jest `16/20` kluczy `goal_key`. W [RFC integracji PartyStage](rfc-partystage-integration.md) zarezerwowano dokładnie **1** nowy klucz (`outbound_partystage_click`, do dodania dopiero po decyzji właściciela `GO`), pozostawiając `3` sloty rezerwy.

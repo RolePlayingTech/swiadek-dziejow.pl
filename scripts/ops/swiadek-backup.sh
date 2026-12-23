@@ -4,7 +4,7 @@
 # Copy #1 (Live): /var/lib/swiadek-dziejow-articles, /var/lib/swiadek-wielki-trebusz,
 #                 /var/www/swiadek-milionerzy-1923/persistent-data, /var/www/swiadek-dziejow.pl/html/assets/articles
 # Copy #2 (Local Volume): /mnt/HC_Volume_105684829/backups/daily/swiadek-daily-<TS>.tar.gz (+ .sha256)
-# Copy #3 (True Offsite Encrypted): AES-256-CBC PBKDF2 encrypted .tar.gz.enc pushed to private
+# Copy #3 (True Offsite Encrypted): AES-256-CBC PBKDF2 (210000 iter) encrypted .tar.gz.enc pushed to private
 #                 offsite Git repository (RolePlayingTech/swiadek-dziejow-backups) + optional rclone remote.
 #
 # SECURITY INVARIANT: Never include /etc/*.env, /etc/swiadek-backup.key, or TLS private keys in archives!
@@ -18,6 +18,10 @@ OFFSITE_GIT_DIR="${OFFSITE_GIT_DIR:-/var/lib/swiadek-offsite-backups}"
 OFFSITE_KEEP="${OFFSITE_KEEP:-14}"
 LOCAL_KEEP_DAYS="${LOCAL_KEEP_DAYS:-14}"
 STATUS_FILE="${BACKUP_STATUS_FILE:-/var/lib/swiadek-dziejow-articles/backups/last-backup-status.json}"
+
+redact_secrets() {
+  sed -E 's|(https?://)[^:@/[:space:]]+:[^@/[:space:]]+@|\1[REDACTED]@|g; s|(https?://)[^@/[:space:]]+@|\1[REDACTED]@|g; s/gh[po]_[A-Za-z0-9_]+/[REDACTED]/g; s/github_pat_[A-Za-z0-9_]+/[REDACTED]/g'
+}
 
 TS="$(date -u +"%Y%m%dT%H%M%SZ")"
 EPOCH="$(date -u +%s)"
@@ -69,7 +73,9 @@ mkdir -p "$STAGE/config/nginx-sites" "$STAGE/config/nginx-snippets" "$STAGE/conf
 cp -a /etc/nginx/sites-available/swiadek-dziejow.pl "$STAGE/config/nginx-sites/" 2>/dev/null || true
 cp -a /etc/nginx/sites-available/atlas.swiadek-dziejow.pl "$STAGE/config/nginx-sites/" 2>/dev/null || true
 cp -a /etc/nginx/snippets/swiadek-*.conf "$STAGE/config/nginx-snippets/" 2>/dev/null || true
-cp -a /etc/systemd/system/swiadek-* "$STAGE/config/systemd/" 2>/dev/null || true
+for unit_file in /etc/systemd/system/swiadek-*.service /etc/systemd/system/swiadek-*.timer; do
+  [[ -f "$unit_file" ]] && cp -a "$unit_file" "$STAGE/config/systemd/" 2>/dev/null || true
+done
 
 PORTAL_SHA="unknown"
 if [[ -d /var/www/swiadek-dziejow.pl/.git ]]; then
@@ -97,6 +103,7 @@ ln -sfn "$BASE_NAME" "${DEST_DIR}/latest.tar.gz"
 chmod 0600 "$ARCHIVE" "$SHA_FILE"
 
 OFFSITE_OK="false"
+OFFSITE_ERROR=""
 ENC_SHA=""
 BYTES="$(stat -c%s "$ARCHIVE")"
 
@@ -137,46 +144,85 @@ EOF
       [[ -n "$stale" ]] && rm -f "$stale" "${stale}.sha256"
     done
 
-    (
-      cd "$OFFSITE_GIT_DIR"
-      export GH_CONFIG_DIR="${GH_CONFIG_DIR:-/home/admin/.config/gh}"
-      git add -A
-      if ! git diff --cached --quiet; then
+    PUSH_LOG="${STAGE}/offsite-push.log"
+    : >"$PUSH_LOG"
+    if (
+      cd "$OFFSITE_GIT_DIR" &&
+      export GH_CONFIG_DIR="${GH_CONFIG_DIR:-/home/admin/.config/gh}" &&
+      git add -A >>"$PUSH_LOG" 2>&1 &&
+      {
+        git diff --cached --quiet ||
         git -c user.name="swiadek-backup" -c user.email="backup@swiadek-dziejow.pl" \
-          commit -m "Encrypted daily snapshot ${TS} (articles=${ARTICLES_COUNT})" >/dev/null
-        git push origin HEAD:main >/dev/null 2>&1
-      fi
-    ) && OFFSITE_OK="true"
+          commit -m "Encrypted daily snapshot ${TS} (articles=${ARTICLES_COUNT})" >>"$PUSH_LOG" 2>&1
+      } &&
+      git push origin HEAD:main >>"$PUSH_LOG" 2>&1
+    ); then
+      OFFSITE_OK="true"
+    else
+      OFFSITE_OK="false"
+      OFFSITE_ERROR="git_push_failed"
+      PUSH_ERR_SUMMARY="$(tail -n 10 "$PUSH_LOG" 2>/dev/null | tr '\n' ' ' | redact_secrets | cut -c1-300)"
+      logger -p daemon.err -t swiadek-backup "ERROR: Offsite git push failed for ${ENC_NAME}: ${PUSH_ERR_SUMMARY}"
+      echo "[swiadek-backup] ERROR: Offsite git push failed: ${PUSH_ERR_SUMMARY}" >&2
+    fi
+  else
+    OFFSITE_ERROR="offsite_git_dir_missing"
+    logger -p daemon.err -t swiadek-backup "ERROR: Offsite git dir missing: ${OFFSITE_GIT_DIR}"
+    echo "[swiadek-backup] ERROR: Offsite git dir missing: ${OFFSITE_GIT_DIR}" >&2
   fi
 
   if [[ -n "${OFFSITE_RCLONE_TARGET:-}" ]]; then
-    rclone copy "$ENC_ARCHIVE" "$OFFSITE_RCLONE_TARGET" && \
-    rclone copy "$ENC_SHA_FILE" "$OFFSITE_RCLONE_TARGET" && \
-    OFFSITE_OK="true"
+    RCLONE_LOG="${STAGE}/rclone.log"
+    if rclone copy "$ENC_ARCHIVE" "$OFFSITE_RCLONE_TARGET" >"$RCLONE_LOG" 2>&1 && \
+       rclone copy "$ENC_SHA_FILE" "$OFFSITE_RCLONE_TARGET" >>"$RCLONE_LOG" 2>&1; then
+      OFFSITE_OK="true"
+      OFFSITE_ERROR=""
+    else
+      RCLONE_ERR="$(tail -n 5 "$RCLONE_LOG" 2>/dev/null | tr '\n' ' ' | redact_secrets | cut -c1-240)"
+      logger -p daemon.err -t swiadek-backup "ERROR: rclone offsite copy failed: ${RCLONE_ERR}"
+      echo "[swiadek-backup] ERROR: rclone offsite copy failed: ${RCLONE_ERR}" >&2
+      [[ -z "$OFFSITE_ERROR" ]] && OFFSITE_ERROR="rclone_copy_failed"
+    fi
   fi
+else
+  OFFSITE_ERROR="backup_key_missing"
+  logger -p daemon.err -t swiadek-backup "ERROR: Backup key file missing: ${BACKUP_KEY_FILE}"
+  echo "[swiadek-backup] ERROR: Backup key file missing: ${BACKUP_KEY_FILE}" >&2
 fi
 
 # Rotate local archives older than LOCAL_KEEP_DAYS only after verified creation
 find "$DEST_DIR" -maxdepth 1 -type f -name 'swiadek-daily-*.tar.gz*' -mtime "+${LOCAL_KEEP_DAYS}" -delete
 
 mkdir -p "$(dirname "$STATUS_FILE")"
-cat > "${STATUS_FILE}.tmp" <<EOF
-{
-  "ok": true,
-  "offsite_ok": ${OFFSITE_OK},
-  "timestamp": "${TS}",
-  "epoch": ${EPOCH},
-  "archive": "${ARCHIVE}",
-  "bytes": ${BYTES},
-  "encrypted_sha256": "${ENC_SHA}",
-  "articles_count": ${ARTICLES_COUNT}
-}
-EOF
+node -e '
+const [ok, offsiteOk, ts, epoch, archive, bytes, encSha, articlesCount, offsiteErr] = process.argv.slice(1);
+const payload = {
+  ok: ok === "true",
+  offsite_ok: offsiteOk === "true",
+  timestamp: ts,
+  epoch: Number(epoch),
+  archive,
+  bytes: Number(bytes),
+  encrypted_sha256: encSha,
+  articles_count: Number(articlesCount),
+};
+if (offsiteErr) payload.offsite_error = offsiteErr;
+process.stdout.write(JSON.stringify(payload, null, 2) + "\n");
+' "$OFFSITE_OK" "$OFFSITE_OK" "$TS" "$EPOCH" "$ARCHIVE" "$BYTES" "$ENC_SHA" "$ARTICLES_COUNT" "$OFFSITE_ERROR" > "${STATUS_FILE}.tmp"
+
 mv "${STATUS_FILE}.tmp" "$STATUS_FILE"
 chmod 0660 "$STATUS_FILE"
-if getent group admin >/dev/null 2>&1; then
+if getent group swiadek-cms >/dev/null 2>&1; then
+  chgrp swiadek-cms "$STATUS_FILE" 2>/dev/null || true
+elif getent group admin >/dev/null 2>&1; then
   chgrp admin "$STATUS_FILE" 2>/dev/null || true
 fi
 
-logger -t swiadek-backup "Verified backup created: ${ARCHIVE} (${BYTES} bytes, offsite_ok=${OFFSITE_OK})"
-echo "[swiadek-backup] OK archive=${ARCHIVE} bytes=${BYTES} articles=${ARTICLES_COUNT} offsite_ok=${OFFSITE_OK}"
+if [[ "$OFFSITE_OK" != "true" ]]; then
+  logger -p daemon.err -t swiadek-backup "DEGRADED backup: local=${ARCHIVE} (${BYTES} bytes) OK, offsite_ok=false (${OFFSITE_ERROR})"
+  echo "[swiadek-backup] DEGRADED archive=${ARCHIVE} bytes=${BYTES} articles=${ARTICLES_COUNT} offsite_ok=false error=${OFFSITE_ERROR}" >&2
+  exit 1
+fi
+
+logger -t swiadek-backup "Verified backup created: ${ARCHIVE} (${BYTES} bytes, offsite_ok=true)"
+echo "[swiadek-backup] OK archive=${ARCHIVE} bytes=${BYTES} articles=${ARTICLES_COUNT} offsite_ok=true"

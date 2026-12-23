@@ -38,6 +38,57 @@ function sha256Hex(content) {
   return crypto.createHash("sha256").update(content).digest("hex");
 }
 
+async function acquireFileLock(lockPath, timeoutMs = 10000) {
+  await fs.mkdir(path.dirname(lockPath), { recursive: true, mode: 0o2770 });
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    try {
+      const handle = await fs.open(lockPath, "wx", 0o660);
+      await handle.writeFile(`${process.pid}:${Date.now()}\n`, "utf8");
+      await handle.close();
+      return async () => {
+        await fs.unlink(lockPath).catch(() => {});
+      };
+    } catch (err) {
+      if (err?.code !== "EEXIST") throw err;
+      try {
+        const stat = await fs.stat(lockPath);
+        if (Date.now() - stat.mtimeMs > 30000) {
+          await fs.unlink(lockPath).catch(() => {});
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out waiting for lock file ${lockPath}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+}
+
+async function verifyChecksumFile(filePath, actualSha256) {
+  const sumFile = `${filePath}.sha256`;
+  let rawSum;
+  try {
+    rawSum = await fs.readFile(sumFile, "utf8");
+  } catch (err) {
+    if (err?.code === "ENOENT") {
+      throw new Error(`Missing required SHA-256 checksum file: ${sumFile}`);
+    }
+    throw err;
+  }
+  const expected = rawSum.trim().split(/\s+/)[0] || "";
+  if (!/^[a-f0-9]{64}$/i.test(expected)) {
+    throw new Error(`Malformed SHA-256 checksum in ${sumFile}`);
+  }
+  if (expected.toLowerCase() !== actualSha256.toLowerCase()) {
+    throw new Error(`SHA-256 mismatch for ${filePath}: expected ${expected}, got ${actualSha256}`);
+  }
+  return true;
+}
+
 async function atomicWrite(targetPath, content, mode = 0o660) {
   await fs.mkdir(path.dirname(targetPath), { recursive: true, mode: 0o2770 });
   const tmp = `${targetPath}.${process.pid}.${Date.now()}.${crypto.randomUUID()}.tmp`;
@@ -88,17 +139,7 @@ async function main() {
 
   if (opts.verifyOnly) {
     const info = await readAndValidateArticles(opts.verifyOnly);
-    const sumFile = `${opts.verifyOnly}.sha256`;
-    let checksumVerified = false;
-    try {
-      const expected = (await fs.readFile(sumFile, "utf8")).trim().split(/\s+/)[0];
-      if (expected !== info.sha256) {
-        throw new Error(`SHA-256 mismatch: expected ${expected}, got ${info.sha256}`);
-      }
-      checksumVerified = true;
-    } catch (err) {
-      if (err?.code !== "ENOENT") throw err;
-    }
+    const checksumVerified = await verifyChecksumFile(opts.verifyOnly, info.sha256);
     console.log(JSON.stringify({ ok: true, file: opts.verifyOnly, records: info.parsed.length, sha256: info.sha256, checksumVerified }));
     return;
   }
@@ -106,12 +147,27 @@ async function main() {
   if (opts.restoreFrom) {
     const target = opts.target || opts.source;
     const backup = await readAndValidateArticles(opts.restoreFrom);
-    await atomicWrite(target, backup.raw, 0o660);
-    const restored = await readAndValidateArticles(target);
-    if (restored.sha256 !== backup.sha256) {
-      throw new Error("Post-restore SHA-256 verification failed.");
+    await verifyChecksumFile(opts.restoreFrom, backup.sha256);
+    const release = await acquireFileLock(`${target}.lock`);
+    try {
+      await atomicWrite(target, backup.raw, 0o660);
+      const restored = await readAndValidateArticles(target);
+      if (restored.sha256 !== backup.sha256) {
+        throw new Error("Post-restore SHA-256 verification failed.");
+      }
+      console.log(
+        JSON.stringify({
+          ok: true,
+          action: "restore",
+          target,
+          records: restored.parsed.length,
+          sha256: restored.sha256,
+          checksumVerified: true,
+        }),
+      );
+    } finally {
+      await release();
     }
-    console.log(JSON.stringify({ ok: true, action: "restore", target, records: restored.parsed.length, sha256: restored.sha256 }));
     return;
   }
 
@@ -135,36 +191,41 @@ async function main() {
   await pruneOldBackups(opts.backupDir, opts.keep);
 
   if (opts.migrateTo) {
-    let existingTarget = null;
+    const release = await acquireFileLock(`${opts.migrateTo}.lock`);
     try {
-      existingTarget = await readAndValidateArticles(opts.migrateTo);
-    } catch (err) {
-      if (err?.code !== "ENOENT") throw err;
-    }
+      let existingTarget = null;
+      try {
+        existingTarget = await readAndValidateArticles(opts.migrateTo);
+      } catch (err) {
+        if (err?.code !== "ENOENT") throw err;
+      }
 
-    if (existingTarget && !opts.force && existingTarget.parsed.length > source.parsed.length) {
-      throw new Error(
-        `Refusing to overwrite ${opts.migrateTo} (${existingTarget.parsed.length} records) with smaller source ${sourcePath} (${source.parsed.length} records). Pass --force to override.`,
+      if (existingTarget && !opts.force && existingTarget.parsed.length > source.parsed.length) {
+        throw new Error(
+          `Refusing to overwrite ${opts.migrateTo} (${existingTarget.parsed.length} records) with smaller source ${sourcePath} (${source.parsed.length} records). Pass --force to override.`,
+        );
+      }
+
+      await fs.mkdir(path.dirname(opts.migrateTo), { recursive: true, mode: 0o2770 });
+      await atomicWrite(opts.migrateTo, source.raw, 0o660);
+      const verified = await readAndValidateArticles(opts.migrateTo);
+      if (verified.sha256 !== source.sha256) {
+        throw new Error("Migration SHA-256 verification failed.");
+      }
+      console.log(
+        JSON.stringify({
+          ok: true,
+          action: "backup_and_migrate",
+          source: sourcePath,
+          backupPath,
+          migratedTo: opts.migrateTo,
+          records: verified.parsed.length,
+          sha256: verified.sha256,
+        }),
       );
+    } finally {
+      await release();
     }
-
-    await fs.mkdir(path.dirname(opts.migrateTo), { recursive: true, mode: 0o2770 });
-    await atomicWrite(opts.migrateTo, source.raw, 0o660);
-    const verified = await readAndValidateArticles(opts.migrateTo);
-    if (verified.sha256 !== source.sha256) {
-      throw new Error("Migration SHA-256 verification failed.");
-    }
-    console.log(
-      JSON.stringify({
-        ok: true,
-        action: "backup_and_migrate",
-        source: sourcePath,
-        backupPath,
-        migratedTo: opts.migrateTo,
-        records: verified.parsed.length,
-        sha256: verified.sha256,
-      }),
-    );
     return;
   }
 

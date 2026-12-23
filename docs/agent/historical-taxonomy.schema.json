@@ -1,0 +1,251 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://swiadek-dziejow.pl/schemas/historical-taxonomy-v1.json",
+  "title": "Świadek Dziejów — Shared Historical Taxonomy & Fact Verification Contract (v1)",
+  "description": "Lightweight cross-module taxonomy connecting articles-cms, Historia Polski, Historia Technologii, Atlas 3D, and future PartyStage (Wehikuł czasu, party-games-platform#119) curation without runtime database coupling.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "version",
+    "era_id",
+    "year_or_range",
+    "certainty",
+    "localized",
+    "verified_sources",
+    "verified_at",
+    "independent_review_status"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+){1,12}$",
+      "description": "Stable canonical fact/concept identifier (kebab-case)."
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Monotonic content revision number; bumped on factual or source updates without breaking historical scores."
+    },
+    "era_id": {
+      "type": "string",
+      "enum": [
+        "prehistory",
+        "antiquity",
+        "piastowie-966-1370",
+        "jagiellonowie-1385-1572",
+        "rzeczpospolita-xvii-xviii",
+        "zabory-1795-1918",
+        "ii-rp-1918-1939",
+        "ii-wojna-1939-1945",
+        "prl-1945-1989",
+        "wspolczesnosc",
+        "historia-swiata",
+        "historia-technologii"
+      ],
+      "description": "Canonical era bucket shared across portal hubs, articles, timelines, Atlas, and PartyStage."
+    },
+    "event_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "description": "Optional Atlas 3D event identifier (e.g. baptism-of-poland, grunwald, kluszyn, jasna-gora, enigma, printing-press)."
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "historia-polski",
+        "historia-swiata",
+        "historia-technologii",
+        "wojskowosc",
+        "kultura-i-nauka",
+        "gospodarka-i-spoleczenstwo",
+        "analiza-wspolczesna"
+      ]
+    },
+    "difficulty": {
+      "type": "string",
+      "enum": ["easy", "medium", "hard"]
+    },
+    "year_or_range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start_year", "display_pl"],
+      "properties": {
+        "start_year": {
+          "type": "integer",
+          "minimum": -3500000,
+          "maximum": 2100,
+          "not": { "const": 0 },
+          "description": "Astronomical/historical year (negative for BCE, positive for CE; year 0 is disallowed)."
+        },
+        "end_year": {
+          "type": "integer",
+          "minimum": -3500000,
+          "maximum": 2100,
+          "not": { "const": 0 }
+        },
+        "tolerance_years": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500000
+        },
+        "display_pl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Human-readable Polish date/range label reflecting evidence certainty (e.g. 'w 1025 roku, prawdopodobnie 18 kwietnia')."
+        },
+        "display_en": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        }
+      }
+    },
+    "certainty": {
+      "type": "string",
+      "enum": ["established", "probable_reconstruction", "disputed"],
+      "description": "Epistemic status; 'disputed' facts require >= 2 independent sources or must be excluded from quiz pools."
+    },
+    "localized": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pl"],
+      "properties": {
+        "pl": { "$ref": "#/$defs/localizedEntry" },
+        "en": { "$ref": "#/$defs/localizedEntry" }
+      }
+    },
+    "verified_sources": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "publisher", "url", "accessed_at"],
+        "properties": {
+          "title": { "type": "string", "minLength": 3, "maxLength": 240 },
+          "publisher": { "type": "string", "minLength": 2, "maxLength": 160 },
+          "author": { "type": "string", "maxLength": 160 },
+          "year": { "type": "integer", "minimum": 1400, "maximum": 2100 },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://"
+          },
+          "accessed_at": {
+            "type": "string",
+            "format": "date"
+          },
+          "source_type": {
+            "type": "string",
+            "enum": ["museum", "academic", "primary_archive", "institution", "encyclopedia"]
+          }
+        }
+      }
+    },
+    "verified_at": {
+      "type": "string",
+      "format": "date"
+    },
+    "provenance": {
+      "type": "string",
+      "maxLength": 240,
+      "description": "Editorial origin (e.g. 'swiadek-dziejow.pl/articles-cms', 'historia-polski', 'manual-curation')."
+    },
+    "independent_review_status": {
+      "type": "string",
+      "enum": ["draft", "source_checked", "approved", "rejected", "disabled"],
+      "description": "Contract invariant (party-games-platform#119): 'source_checked' is NOT sufficient for publication; only 'approved' records may enter playable game pools."
+    },
+    "rights_manifest": {
+      "type": "array",
+      "description": "Mandatory rights metadata for every attached media asset; AI-generated graphics must never be labeled as archival.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "asset_path",
+          "asset_origin",
+          "license",
+          "commercial_use_allowed",
+          "attribution",
+          "source_url",
+          "spoiler_free_alt_pl"
+        ],
+        "properties": {
+          "asset_path": {
+            "type": "string",
+            "pattern": "^(?!/|.*\\.\\.)[A-Za-z0-9._/-]+\\.(?:webp|jpg|jpeg|png|avif|svg)$"
+          },
+          "asset_origin": {
+            "type": "string",
+            "enum": ["archival_public_domain", "archival_licensed", "original_illustration", "ai_generated"]
+          },
+          "license": { "type": "string", "minLength": 2, "maxLength": 120 },
+          "commercial_use_allowed": { "type": "boolean" },
+          "author": { "type": "string", "maxLength": 160 },
+          "attribution": { "type": "string", "minLength": 2, "maxLength": 300 },
+          "source_url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://"
+          },
+          "spoiler_free_alt_pl": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 220,
+            "description": "Accessible alt text that never leaks the year, date, or quiz answer."
+          },
+          "spoiler_free_alt_en": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 220
+          }
+        }
+      }
+    },
+    "companion_links": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "article_slug": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+        "historia_polski_chapter": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+        "historia_technologii_epoch": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+        "atlas_event_id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+        "youtube_video_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{11}$" }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "certainty": { "const": "disputed" } },
+        "required": ["certainty"]
+      },
+      "then": {
+        "properties": {
+          "verified_sources": { "minItems": 2 }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "localizedEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "reveal_summary"],
+      "properties": {
+        "title": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "prompt": { "type": "string", "minLength": 5, "maxLength": 280 },
+        "reveal_summary": { "type": "string", "minLength": 10, "maxLength": 500 }
+      }
+    }
+  }
+}

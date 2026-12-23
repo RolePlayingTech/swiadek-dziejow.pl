@@ -12,8 +12,11 @@ set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MANIFEST="${REPO_DIR}/html/deploy-manifest.json"
-CMS_DATA_FILE="${ARTICLES_DATA_DIR:-/var/lib/swiadek-dziejow-articles}/articles.json"
+CMS_DATA_DIR="${ARTICLES_DATA_DIR:-/var/lib/swiadek-dziejow-articles}"
+CMS_DATA_FILE="${CMS_DATA_DIR}/articles.json"
 BASE_URL="${SMOKE_BASE_URL:-https://swiadek-dziejow.pl}"
+CMS_SVC_USER="${DEPLOY_CMS_USER:-swiadek-cms}"
+NODE_BIN="$(command -v node)"
 
 SUDO_CMD="${DEPLOY_SUDO_CMD-sudo}"
 SYSTEMCTL_CMD="${DEPLOY_SYSTEMCTL_CMD:-systemctl}"
@@ -23,7 +26,6 @@ NGINX_SNIPPETS_DIR="${DEPLOY_NGINX_SNIPPETS_DIR:-/etc/nginx/snippets}"
 NGINX_BACKUP_DIR="${DEPLOY_NGINX_BACKUP_DIR:-/var/backups/swiadek-nginx}"
 SYSTEMD_DIR="${DEPLOY_SYSTEMD_DIR:-/etc/systemd/system}"
 SBIN_DIR="${DEPLOY_SBIN_DIR:-/usr/local/sbin}"
-TECH_SHELL_DIR="${DEPLOY_TECH_SHELL_DIR:-/var/www/historia-technologii-shell}"
 
 TARGET_SHA=""
 RESTORE_ARTICLES=""
@@ -44,6 +46,33 @@ done
 run_priv() {
   if [[ -n "$SUDO_CMD" ]]; then
     "$SUDO_CMD" "$@"
+  else
+    "$@"
+  fi
+}
+
+has_direct_cms_restore_access() {
+  local target_dir
+  target_dir="$(dirname "$CMS_DATA_FILE")"
+  if [[ -d "$target_dir" ]]; then
+    [[ -r "$target_dir" && -w "$target_dir" && -x "$target_dir" ]] || return 1
+  else
+    local parent_dir
+    parent_dir="$(dirname "$target_dir")"
+    [[ -w "$parent_dir" && -x "$parent_dir" ]] || return 1
+  fi
+  if [[ -e "$CMS_DATA_FILE" ]]; then
+    [[ -r "$CMS_DATA_FILE" && -w "$CMS_DATA_FILE" ]] || return 1
+  fi
+  [[ -r "$RESTORE_ARTICLES" && -r "${RESTORE_ARTICLES}.sha256" ]] || return 1
+  return 0
+}
+
+run_as_cms() {
+  if [[ -n "$SUDO_CMD" ]] && id -u "$CMS_SVC_USER" >/dev/null 2>&1; then
+    run_priv -u "$CMS_SVC_USER" "$@"
+  elif [[ -n "$SUDO_CMD" ]]; then
+    run_priv "$@"
   else
     "$@"
   fi
@@ -86,7 +115,11 @@ chmod 0644 "$MANIFEST"
 
 if [[ -n "$RESTORE_ARTICLES" ]]; then
   echo "[rollback] Explicitly restoring CMS articles from ${RESTORE_ARTICLES}..."
-  node "${REPO_DIR}/scripts/backup-articles.mjs" --restore "$RESTORE_ARTICLES" --target "$CMS_DATA_FILE"
+  if has_direct_cms_restore_access; then
+    "$NODE_BIN" "${REPO_DIR}/scripts/backup-articles.mjs" --restore "$RESTORE_ARTICLES" --target "$CMS_DATA_FILE"
+  else
+    run_as_cms "$NODE_BIN" "${REPO_DIR}/scripts/backup-articles.mjs" --restore "$RESTORE_ARTICLES" --target "$CMS_DATA_FILE"
+  fi
 fi
 
 if [[ -n "$RESTORE_NGINX" ]]; then
@@ -99,27 +132,30 @@ if [[ -n "$RESTORE_NGINX" ]]; then
       done
     fi
     if [[ -d "${SNAP_DIR}/snippets" ]]; then
-      run_priv rm -f "${NGINX_SNIPPETS_DIR}"/swiadek-*.conf
+      for existing_snip in "${NGINX_SNIPPETS_DIR}"/swiadek-*.conf; do
+        [[ -f "$existing_snip" || -L "$existing_snip" ]] && run_priv rm -f "$existing_snip"
+      done
       for f in "${SNAP_DIR}/snippets/"*; do
         [[ -f "$f" ]] && run_priv cp -a "$f" "${NGINX_SNIPPETS_DIR}/$(basename "$f")"
       done
     fi
     if [[ -d "${SNAP_DIR}/systemd" ]]; then
-      run_priv rm -f "${SYSTEMD_DIR}"/swiadek-*
-      for f in "${SNAP_DIR}/systemd/"*; do
+      # Narrow removal strictly to unit files so drop-in directories (swiadek-*.service.d/)
+      # never break rollback under `set -e` and remain intact.
+      for existing_unit in "${SYSTEMD_DIR}"/swiadek-*.service "${SYSTEMD_DIR}"/swiadek-*.timer; do
+        [[ -f "$existing_unit" || -L "$existing_unit" ]] && run_priv rm -f "$existing_unit"
+      done
+      for f in "${SNAP_DIR}/systemd/"swiadek-*.service "${SNAP_DIR}/systemd/"swiadek-*.timer; do
         [[ -f "$f" ]] && run_priv cp -a "$f" "${SYSTEMD_DIR}/$(basename "$f")"
       done
       run_priv "$SYSTEMCTL_CMD" daemon-reload
     fi
     if [[ -d "${SNAP_DIR}/sbin" ]]; then
-      run_priv rm -f "${SBIN_DIR}"/swiadek-*.sh
+      for existing_bin in "${SBIN_DIR}"/swiadek-*.sh; do
+        [[ -f "$existing_bin" || -L "$existing_bin" ]] && run_priv rm -f "$existing_bin"
+      done
       for f in "${SNAP_DIR}/sbin/"*; do
         [[ -f "$f" ]] && run_priv cp -a "$f" "${SBIN_DIR}/$(basename "$f")"
-      done
-    fi
-    if [[ -d "${SNAP_DIR}/shell" ]]; then
-      for f in "${SNAP_DIR}/shell/"*; do
-        [[ -f "$f" ]] && run_priv cp -a "$f" "${TECH_SHELL_DIR}/$(basename "$f")"
       done
     fi
   else

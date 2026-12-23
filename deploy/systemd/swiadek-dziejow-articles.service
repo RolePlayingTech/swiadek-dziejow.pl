@@ -5,8 +5,9 @@ After=network.target
 [Service]
 Type=simple
 User=swiadek-cms
-Group=admin
+Group=swiadek-cms
 WorkingDirectory=/var/www/swiadek-dziejow.pl/articles-cms
+Environment=NODE_ENV=production
 Environment=ARTICLES_DATA_DIR=/var/lib/swiadek-dziejow-articles
 EnvironmentFile=/etc/swiadek-dziejow-articles.env
 ExecStart=/usr/bin/node /var/www/swiadek-dziejow.pl/articles-cms/server.js
@@ -14,6 +15,11 @@ Restart=on-failure
 RestartSec=5
 UMask=0007
 NoNewPrivileges=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+SystemCallArchitectures=native
+ProtectClock=true
 PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict

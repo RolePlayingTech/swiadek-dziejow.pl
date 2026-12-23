@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# 5-minute HTTP/TTFB, disk-capacity, and 3-2-1 backup freshness healthcheck + auto-heal
-# for Świadek Dziejów. Supports optional ALERT_WEBHOOK_URL notifications with cooldown.
+# 5-minute HTTP/TTFB, TLS certificate expiry, systemd failed-unit, disk-capacity,
+# and 3-2-1 backup freshness healthcheck + auto-heal for Świadek Dziejów.
+# Supports optional ALERT_WEBHOOK_URL notifications with cooldown.
 
 set -uo pipefail
 
 LOG_FILE="${HEALTHCHECK_LOG_FILE:-/var/log/swiadek-healthcheck.log}"
 BACKUP_STATUS_FILE="${BACKUP_STATUS_FILE:-/var/lib/swiadek-dziejow-articles/backups/last-backup-status.json}"
 DISK_WARN_PCT="${DISK_WARN_PCT:-85}"
+TLS_MIN_DAYS="${TLS_MIN_DAYS:-21}"
 MAX_BACKUP_AGE_SEC="${MAX_BACKUP_AGE_SEC:-108000}"
 ALERT_COOLDOWN_SEC="${ALERT_COOLDOWN_SEC:-1800}"
 ALERT_STAMP_FILE="/run/swiadek-healthcheck.alert-stamp"
@@ -25,6 +27,11 @@ ENDPOINTS=(
   "https://atlas.swiadek-dziejow.pl/|static"
 )
 
+TLS_DOMAINS=(
+  "swiadek-dziejow.pl"
+  "atlas.swiadek-dziejow.pl"
+)
+
 probe() {
   local url="$1"
   curl -sS -o /dev/null \
@@ -33,6 +40,24 @@ probe() {
     --resolve "atlas.swiadek-dziejow.pl:443:127.0.0.1" \
     -w "%{http_code} %{time_starttransfer}" \
     "$url" 2>/dev/null || echo "000 0.000000"
+}
+
+check_tls_days() {
+  local domain="$1"
+  local enddate
+  enddate="$(timeout 8 openssl s_client -servername "$domain" -connect 127.0.0.1:443 </dev/null 2>/dev/null \
+    | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2- || true)"
+  if [[ -z "$enddate" ]]; then
+    echo "-1"
+    return
+  fi
+  local exp_epoch
+  exp_epoch="$(date -u -d "$enddate" +%s 2>/dev/null || echo 0)"
+  if [[ "$exp_epoch" -le 0 ]]; then
+    echo "-1"
+    return
+  fi
+  echo $(( (exp_epoch - NOW_EPOCH) / 86400 ))
 }
 
 overall_rc=0
@@ -47,10 +72,6 @@ for entry in "${ENDPOINTS[@]}"; do
   if [[ "$code" == "200" ]]; then
     summary_parts+=("OK:${url}(200,${ttfb_ms}ms)")
   else
-    # Fallback: if /historia-technologii is still running on systemd before static cutover
-    if [[ "$url" == *"/historia-technologii" ]] && systemctl is-enabled swiadek-historia-technologii.service >/dev/null 2>&1; then
-      svc="swiadek-historia-technologii.service"
-    fi
     if [[ "$svc" != "static" ]]; then
       logger -p daemon.err -t swiadek-healthcheck "Endpoint ${url} returned HTTP ${code} — restarting ${svc}"
       systemctl restart "$svc" 2>/dev/null || true
@@ -69,6 +90,30 @@ for entry in "${ENDPOINTS[@]}"; do
     fi
   fi
 done
+
+# TLS certificate expiry check (>= TLS_MIN_DAYS remaining)
+for domain in "${TLS_DOMAINS[@]}"; do
+  tls_days="$(check_tls_days "$domain")"
+  if [[ "$tls_days" -lt "$TLS_MIN_DAYS" ]]; then
+    summary_parts+=("WARN_TLS:${domain}(${tls_days}d<${TLS_MIN_DAYS}d)")
+    overall_rc=1
+  else
+    summary_parts+=("TLS:${domain}(${tls_days}d)")
+  fi
+done
+
+# Systemd failed units check for swiadek-*.service (--plain avoids leading bullet glyph in col 1;
+# exclude swiadek-healthcheck.service itself so it cannot latch onto its own prior failed run)
+failed_units="$(systemctl list-units 'swiadek-*.service' --state=failed --plain --no-legend --no-pager 2>/dev/null \
+  | awk '{print $1}' \
+  | grep -v '^swiadek-healthcheck\.service$' \
+  | paste -sd ',' - || true)"
+if [[ -n "$failed_units" ]]; then
+  summary_parts+=("WARN_FAILED_UNITS:${failed_units}")
+  overall_rc=1
+else
+  summary_parts+=("UNITS:OK(failed=0)")
+fi
 
 # Disk capacity check on / and /mnt/HC_Volume_105684829
 for mnt in / /mnt/HC_Volume_105684829; do

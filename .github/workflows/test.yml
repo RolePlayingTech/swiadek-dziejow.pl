@@ -10,17 +10,44 @@ permissions:
 
 jobs:
   unit-and-harness:
-    name: Harness, Security & CMS Stress Tests
+    name: Harness, Security & CMS Stress Tests (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ['20', '22']
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
-          node-version: '22'
-      - run: npm test
+          node-version: ${{ matrix.node-version }}
+      - name: Bash syntax check (deploy & ops scripts)
+        run: bash -n scripts/*.sh scripts/ops/*.sh
+      - name: Production dependency audit
+        run: npm audit --omit=dev
+      - name: Harness, CMS unit/security & deploy rollback tests
+        run: npm test
+
+  unit-and-harness-gate:
+    name: Harness, Security & CMS Stress Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    needs: [unit-and-harness]
+    if: always()
+    permissions: {}
+    steps:
+      - name: Verify Node 20 & Node 22 matrix passed
+        env:
+          MATRIX_RESULT: ${{ needs.unit-and-harness.result }}
+        run: |
+          if [[ "$MATRIX_RESULT" != "success" ]]; then
+            echo "Matrix job unit-and-harness finished with status: ${MATRIX_RESULT}" >&2
+            exit 1
+          fi
+          echo "All Node.js matrix legs passed (unit-and-harness=${MATRIX_RESULT})."
 
   e2e-playwright:
     name: Playwright E2E, Mobile & WCAG (axe-core)
@@ -33,7 +60,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
-          node-version: '22'
+          node-version: '20'
           cache: 'npm'
       - run: npm ci
       - run: npx playwright install --with-deps chromium
