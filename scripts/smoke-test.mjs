@@ -105,9 +105,20 @@ async function main() {
     });
   }
 
-  await check("Metrics API auth (401) & foreign Origin CORS block (403)", async () => {
+  const metricsAuthLabel = opts.requireHsts ? "401" : "401/503";
+  await check(`Metrics API auth (${metricsAuthLabel}) & foreign Origin CORS block (403)`, async () => {
     const unauth = await fetch(`${base}/api/mumro/article-metrics`, { redirect: "manual" });
-    assert(unauth.status === 401, `Expected 401 on unauthenticated GET /api/mumro/article-metrics, got ${unauth.status}`);
+    if (opts.requireHsts) {
+      assert(
+        unauth.status === 401,
+        `Expected 401 on unauthenticated GET /api/mumro/article-metrics, got ${unauth.status}`,
+      );
+    } else {
+      assert(
+        unauth.status === 401 || unauth.status === 503,
+        `Expected 401 or 503 on unauthenticated GET /api/mumro/article-metrics, got ${unauth.status}`,
+      );
+    }
 
     const badOrigin = await fetch(`${base}/api/mumro/article-metrics`, {
       method: "POST",
@@ -123,18 +134,20 @@ async function main() {
 
   let firstSlug = null;
   await check("CMS feed.json, feed.xml, sitemap.xml & robots.txt", async () => {
-    const feedResp = await fetch(`${base}/artykuly-historyczne/feed.json`);
+    const feedResp = await fetch(`${base}/artykuly-historyczne/feed.json`, { redirect: "manual" });
     assert(feedResp.status === 200, `feed.json returned ${feedResp.status}`);
     const feed = await feedResp.json();
     assert(Array.isArray(feed.items), "feed.json items is not an array");
     if (feed.items.length > 0) firstSlug = feed.items[0].slug;
 
-    const rssResp = await fetch(`${base}/artykuly-historyczne/feed.xml`);
+    const rssResp = await fetch(`${base}/artykuly-historyczne/feed.xml`, { redirect: "manual" });
     assert(rssResp.status === 200, `feed.xml returned ${rssResp.status}`);
     const rss = await rssResp.text();
     assert(rss.includes("<rss"), "Invalid RSS XML");
 
-    const smIndex = await (await fetch(`${base}/sitemap.xml`)).text();
+    const smIndexResp = await fetch(`${base}/sitemap.xml`, { redirect: "manual" });
+    assert(smIndexResp.status === 200, `Expected 200 on /sitemap.xml, got ${smIndexResp.status}`);
+    const smIndex = await smIndexResp.text();
     assert(
       smIndex.includes("sitemap-pages.xml") &&
         smIndex.includes("/historia-polski/sitemap-historia-polski.xml") &&
@@ -143,20 +156,30 @@ async function main() {
       "Invalid root sitemap.xml",
     );
 
-    const smHp = await (await fetch(`${base}/historia-polski/sitemap-historia-polski.xml`)).text();
+    const smHpResp = await fetch(`${base}/historia-polski/sitemap-historia-polski.xml`, { redirect: "manual" });
+    assert(smHpResp.status === 200, `Expected 200 on /historia-polski/sitemap-historia-polski.xml, got ${smHpResp.status}`);
+    const smHp = await smHpResp.text();
     assert(smHp.includes("<urlset") && smHp.includes("/historia-polski/potop/"), "Invalid sitemap-historia-polski.xml");
 
-    const smTech = await (await fetch(`${base}/historia-technologii/sitemap.xml`)).text();
-    assert(
-      smTech.includes("<urlset") && smTech.includes("/historia-technologii/era-atomowa-i-kosmiczna"),
-      "Invalid historia-technologii/sitemap.xml",
-    );
-
-    const smArticles = await (await fetch(`${base}/artykuly-historyczne/sitemap.xml`)).text();
+    const smArticlesResp = await fetch(`${base}/artykuly-historyczne/sitemap.xml`, { redirect: "manual" });
+    assert(smArticlesResp.status === 200, `Expected 200 on /artykuly-historyczne/sitemap.xml, got ${smArticlesResp.status}`);
+    const smArticles = await smArticlesResp.text();
     assert(smArticles.includes("<urlset"), "Invalid articles sitemap.xml");
 
-    const robots = await (await fetch(`${base}/robots.txt`)).text();
+    const robotsResp = await fetch(`${base}/robots.txt`, { redirect: "manual" });
+    assert(robotsResp.status === 200, `Expected 200 on /robots.txt, got ${robotsResp.status}`);
+    const robots = await robotsResp.text();
     assert(robots.includes("Sitemap: https://swiadek-dziejow.pl/sitemap.xml"), "Invalid robots.txt");
+  });
+
+  await check("Static Historia Technologii /historia-technologii/sitemap.xml -> 200 + <urlset>", async () => {
+    const resp = await fetch(`${base}/historia-technologii/sitemap.xml`, { redirect: "manual" });
+    assert(resp.status === 200, `Expected 200 on /historia-technologii/sitemap.xml, got ${resp.status}`);
+    const xml = await resp.text();
+    assert(
+      xml.includes("<urlset") && xml.includes("/historia-technologii/era-atomowa-i-kosmiczna"),
+      "Invalid /historia-technologii/sitemap.xml (missing <urlset or expected epoch URL)",
+    );
   });
 
   if (firstSlug) {

@@ -152,6 +152,29 @@
     return m ? tok(decodeURIComponent(m[1]), 64) : h === ATLAS ? "" : DEF;
   };
 
+  const sanitizeStoredUtms = (raw) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const clean = {};
+    for (const [f, t, lim] of UTM_MAP) {
+      const rawShort = Object.prototype.hasOwnProperty.call(raw, t) ? raw[t] : "";
+      const rawLong = Object.prototype.hasOwnProperty.call(raw, f) ? raw[f] : "";
+      const candidate = typeof rawShort === "string" && rawShort.trim() ? rawShort : rawLong;
+      if (typeof candidate !== "string") continue;
+      const v = tok(candidate, lim);
+      if (v && v.toLowerCase() !== "direct") clean[t] = v;
+    }
+    return clean;
+  };
+
+  const readStoredUtms = (key) => {
+    if (!key) return null;
+    try {
+      return sanitizeStoredUtms(JSON.parse(sGet(sessionStorage, key) || "null"));
+    } catch {
+      return null;
+    }
+  };
+
   const utms = (h) => {
     const k = "mumro_wa_utm_" + h;
     try {
@@ -171,15 +194,11 @@
         return incoming;
       }
     } catch {}
-    try {
-      const stored = JSON.parse(sGet(sessionStorage, k) || "null");
-      if (stored && typeof stored === "object" && !Array.isArray(stored)) return stored;
-      const legacyKey = prop(h) ? "mumro_wa_utm_" + prop(h) : "";
-      if (legacyKey) {
-        const legacy = JSON.parse(sGet(sessionStorage, legacyKey) || "null");
-        if (legacy && typeof legacy === "object" && !Array.isArray(legacy)) return legacy;
-      }
-    } catch {}
+    const stored = readStoredUtms(k);
+    if (stored) return stored;
+    const legacyKey = prop(h) ? "mumro_wa_utm_" + prop(h) : "";
+    const legacy = readStoredUtms(legacyKey);
+    if (legacy) return legacy;
     return {};
   };
 

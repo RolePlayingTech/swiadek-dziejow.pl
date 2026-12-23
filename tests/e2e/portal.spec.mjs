@@ -666,6 +666,56 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
       .toBe(true);
     expect(rollups.some((p) => p.goal === "social_outbound_click" && p.placement === "x")).toBe(false);
 
+    // Verify dirty legacy & stored sessionStorage UTM values are re-sanitized through tok() and accepted with 202 (never 422)
+    const metricsStatuses = [];
+    page.on("response", (resp) => {
+      if (resp.url().includes("/api/mumro/article-metrics") && resp.request().method() === "POST") {
+        metricsStatuses.push({ status: resp.status(), body: resp.request().postDataJSON() });
+      }
+    });
+
+    await page.evaluate(() => {
+      sessionStorage.removeItem("mumro_wa_utm_swiadek-dziejow.pl");
+      sessionStorage.setItem(
+        "mumro_wa_utm_wa_DRu7oiXMoXiW117JsnANN4fb",
+        JSON.stringify({ us: "żółć email@evil.com!", um: "video desc #1", uc: "kampania ąćęłńóśźż?bad=1" }),
+      );
+    });
+    await page.goto("/warsztat-historyczny");
+    await expect
+      .poll(() =>
+        metricsStatuses.some(
+          (r) =>
+            r.status === 202 &&
+            r.body.path === "/warsztat-historyczny" &&
+            r.body.utm_source === "zolc_emailevil.com" &&
+            r.body.utm_medium === "video_desc_1" &&
+            r.body.utm_campaign === "kampania_acelnoszzbad1",
+        ),
+      )
+      .toBe(true);
+
+    await page.evaluate(() => {
+      sessionStorage.setItem(
+        "mumro_wa_utm_swiadek-dziejow.pl",
+        JSON.stringify({ us: "  @dirty source! ", um: 12345, uc: "direct" }),
+      );
+    });
+    await page.goto("/o-projekcie");
+    await expect
+      .poll(() =>
+        metricsStatuses.some(
+          (r) =>
+            r.status === 202 &&
+            r.body.path === "/o-projekcie" &&
+            r.body.utm_source === "dirty_source" &&
+            r.body.utm_medium === undefined &&
+            r.body.utm_campaign === undefined,
+        ),
+      )
+      .toBe(true);
+    expect(metricsStatuses.every((r) => r.status === 202)).toBe(true);
+
     await ctx.close();
   });
 
