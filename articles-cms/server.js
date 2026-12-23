@@ -467,7 +467,11 @@ function normalizeMetadata(meta) {
         }
         if (item && typeof item === "object" && !Array.isArray(item)) {
           const title = typeof item.title === "string" ? normalizeTypography(item.title.trim()) : "";
-          const url = typeof item.url === "string" ? sanitizeUrl(item.url, { allowHttp: false, allowSafeDataImage: false }) : "";
+          const rawUrl =
+            typeof item.url === "string"
+              ? sanitizeUrl(item.url, { allowHttp: false, allowSafeDataImage: false })
+              : "";
+          const url = rawUrl && !isPrivateOrLocalUrl(rawUrl) ? rawUrl : "";
           if (title && url) return { title, url };
           if (title) return title;
           if (url) return url;
@@ -1865,14 +1869,52 @@ export function extractArticleCitations(article, sanitizedHtml) {
   }
 
   if (!citations.length && sanitizedHtml) {
-    const srcSection = String(sanitizedHtml).match(
-      /<h[23]\b[^>]*>[^<]*(?:źródł|bibliografi)[^<]*<\/h[23]>([\s\S]*?)(?=<h[23]\b|$)/i,
-    );
-    if (srcSection) {
-      for (const liMatch of srcSection[1].matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)) {
+    const dedicatedBibRe =
+      /^(?:\d+\.\s*)?(?:źródła(?:\s+i\s+(?:bibliografia|literatura)|\s+historyczne)?|bibliografia(?:\s+i\s+źródła)?|literatura(?:\s+i\s+źródła)?)\b/i;
+    const allSections = [
+      ...String(sanitizedHtml).matchAll(
+        /<h[23]\b[^>]*>([\s\S]*?)<\/h[23]>([\s\S]*?)(?=<h[23]\b|$)/gi,
+      ),
+    ]
+      .map((m) => ({
+        heading: normalizeTypography(decodeEntitiesDeep(stripTags(m[1]))).trim(),
+        body: m[2] || "",
+      }))
+      .filter((s) => /(?:źródł|bibliografi)/i.test(s.heading));
+
+    // Prefer dedicated bibliography headings (terminal first) over earlier prose headings containing "źródłach"
+    const dedicated = allSections.filter((s) => dedicatedBibRe.test(s.heading)).reverse();
+    const other = allSections.filter((s) => !dedicatedBibRe.test(s.heading)).reverse();
+    const ordered = [
+      ...dedicated.map((s) => ({ ...s, isDedicated: true })),
+      ...other.map((s) => ({ ...s, isDedicated: false })),
+    ];
+
+    for (const section of ordered) {
+      for (const liMatch of section.body.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)) {
         pushCitation(stripTags(liMatch[1]));
         if (citations.length >= 25) break;
       }
+      if (!citations.length && section.isDedicated) {
+        for (const aMatch of section.body.matchAll(
+          /<a\b[^>]*\bhref\s*=\s*(["'])([\s\S]*?)\1[^>]*>([\s\S]*?)<\/a>/gi,
+        )) {
+          const safeUrl = sanitizeUrl(aMatch[2], { allowHttp: false, allowSafeDataImage: false });
+          if (!safeUrl || !/^https:\/\//i.test(safeUrl) || isPrivateOrLocalUrl(safeUrl)) continue;
+          try {
+            const host = new URL(safeUrl).hostname.toLowerCase();
+            if (host === "swiadek-dziejow.pl" || host === "www.swiadek-dziejow.pl" || host === "atlas.swiadek-dziejow.pl") {
+              continue;
+            }
+          } catch {
+            continue;
+          }
+          const label = normalizeTypography(decodeEntitiesDeep(stripTags(aMatch[3]))).replace(/\s+/g, " ").trim();
+          pushCitation(label ? `${label} – ${safeUrl}` : safeUrl);
+          if (citations.length >= 25) break;
+        }
+      }
+      if (citations.length) break;
     }
   }
 
@@ -2127,6 +2169,7 @@ function collectionIndexJsonLd(publicItems, baseUrl) {
   return jsonLd({
     "@context": "https://schema.org",
     "@graph": [
+      organizationSchemaNode(baseUrl),
       {
         "@type": "CollectionPage",
         "@id": `${baseUrl}${ARTICLES_PATH}#collection`,
@@ -2883,40 +2926,72 @@ function neutralizeMarkdownHtml(text) {
     .replace(/\u00A0/g, " ");
 }
 
-function inlineHtmlToMarkdown(fragment, baseUrl = DEFAULT_BASE_URL) {
-  let out = String(fragment || "");
+function inlineHtmlToMarkdown(fragment, baseUrl = DEFAULT_BASE_URL, sharedStash = null) {
+  const isRootCall = sharedStash === null;
+  const inlineStash = sharedStash || [];
+  const stashInline = (value) => {
+    if (!value) return "";
+    const id = inlineStash.length;
+    inlineStash.push(value);
+    return `\uE002SDIN${id}\uE003`;
+  };
+
+  let out = isRootCall ? String(fragment || "").replace(/[\uE002\uE003]/g, "") : String(fragment || "");
   out = out.replace(/<br\s*\/?>/gi, "  \n");
+  out = out.replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_, inner) => {
+    const clean = decodeEntitiesDeep(String(inner || "").replace(/<[^>]+>/g, ""))
+      .replace(/`/g, "'")
+      .replace(/\s+/g, " ")
+      .trim();
+    return clean ? stashInline(`\`${clean}\``) : "";
+  });
   out = out.replace(
     /<a\b[^>]*\bhref\s*=\s*(["'])([\s\S]*?)\1[^>]*>([\s\S]*?)<\/a>/gi,
     (_, _q, rawHref, inner) => {
-      const label = normalizeTypography(decodeEntitiesDeep(stripTags(inner))).replace(/\s+/g, " ").trim();
+      const label = normalizeTypography(
+        decodeEntitiesDeep(String(inner || "").replace(/<[^>]+>/g, " ")),
+      )
+        .replace(/\s+/g, " ")
+        .trim();
       const abs = absoluteUrl(rawHref, baseUrl);
-      if (!label) return abs || "";
-      if (!abs) return label;
-      if (label === abs) return abs;
-      return `[${label}](${abs})`;
+      if (!label) return abs ? stashInline(abs) : "";
+      if (!abs) return stashInline(label);
+      if (label === abs) return stashInline(abs);
+      return stashInline(`[${label}](${abs})`);
     },
   );
   out = out.replace(/<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi, (_, inner) => {
-    const clean = inlineHtmlToMarkdown(inner, baseUrl).trim();
-    return clean ? `**${clean}**` : "";
+    const clean = inlineHtmlToMarkdown(inner, baseUrl, inlineStash).trim();
+    return clean ? stashInline(`**${clean}**`) : "";
   });
   out = out.replace(/<(?:em|i)\b[^>]*>([\s\S]*?)<\/(?:em|i)>/gi, (_, inner) => {
-    const clean = inlineHtmlToMarkdown(inner, baseUrl).trim();
-    return clean ? `*${clean}*` : "";
-  });
-  out = out.replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_, inner) => {
-    const clean = decodeEntitiesDeep(stripTags(inner)).replace(/`/g, "'").trim();
-    return clean ? `\`${clean}\`` : "";
+    const clean = inlineHtmlToMarkdown(inner, baseUrl, inlineStash).trim();
+    return clean ? stashInline(`*${clean}*`) : "";
   });
   out = out.replace(/<[^>]+>/g, " ");
   out = normalizeTypography(decodeEntitiesDeep(out));
+  if (isRootCall) {
+    let guard = inlineStash.length + 1;
+    while (/\uE002SDIN\d+\uE003/.test(out) && guard > 0) {
+      out = out.replace(/\uE002SDIN(\d+)\uE003/g, (_, idx) => inlineStash[Number(idx)] ?? "");
+      guard -= 1;
+    }
+  }
   return neutralizeMarkdownHtml(out).replace(/[ \t]{2,}/g, " ").trim();
 }
 
 export function htmlToMarkdown(rawHtml, { baseUrl = DEFAULT_BASE_URL, headingOffset = 2 } = {}) {
+  const blockStash = [];
+  const stashBlock = (md) => {
+    if (!md) return "";
+    const id = blockStash.length;
+    blockStash.push(md);
+    return `\n\n\uE000SDMD${id}\uE001\n\n`;
+  };
+
   // Strip non-content / executable blocks before sanitizing & converting
   let html = String(rawHtml || "")
+    .replace(/[\uE000\uE001\uE002\uE003]/g, "")
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
     .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, "")
@@ -2936,18 +3011,18 @@ export function htmlToMarkdown(rawHtml, { baseUrl = DEFAULT_BASE_URL, headingOff
         const titleMatch = iframeMatch[1].match(/\btitle\s*=\s*(["'])([\s\S]*?)\1/i);
         const cap = cleanVideoCaption(figcapMatch ? stripTags(figcapMatch[1]) : titleMatch ? stripTags(titleMatch[2]) : "");
         const watchUrl = `https://www.youtube.com/watch?v=${yt.id}${yt.start ? `&t=${yt.start}` : ""}`;
-        return `\n\nFilm YouTube${cap ? ` (${cap})` : ""}: ${watchUrl}\n\n`;
+        return stashBlock(`Film YouTube${cap ? ` (${cap})` : ""}: ${watchUrl}`);
       }
     }
     const figcapMatch = inner.match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i);
     if (figcapMatch) {
       const cap = inlineHtmlToMarkdown(figcapMatch[1], baseUrl);
-      return cap ? `\n\n*Ilustracja: ${cap}*\n\n` : "\n\n";
+      return cap ? stashBlock(`*Ilustracja: ${cap}*`) : "\n\n";
     }
     const imgAltMatch = inner.match(/<img\b[^>]*\balt\s*=\s*(["'])([\s\S]*?)\1/i);
     if (imgAltMatch) {
       const alt = normalizeTypography(decodeEntitiesDeep(imgAltMatch[2])).replace(/\s+/g, " ").trim();
-      return alt ? `\n\n*Ilustracja: ${alt}*\n\n` : "\n\n";
+      return alt ? stashBlock(`*Ilustracja: ${alt}*`) : "\n\n";
     }
     return "\n\n";
   });
@@ -2959,7 +3034,7 @@ export function htmlToMarkdown(rawHtml, { baseUrl = DEFAULT_BASE_URL, headingOff
     const titleMatch = attrs.match(/\btitle\s*=\s*(["'])([\s\S]*?)\1/i);
     const cap = cleanVideoCaption(titleMatch ? stripTags(titleMatch[2]) : "");
     const watchUrl = `https://www.youtube.com/watch?v=${yt.id}${yt.start ? `&t=${yt.start}` : ""}`;
-    return `\n\nFilm YouTube${cap ? ` (${cap})` : ""}: ${watchUrl}\n\n`;
+    return stashBlock(`Film YouTube${cap ? ` (${cap})` : ""}: ${watchUrl}`);
   });
 
   // 2) Tables -> Markdown pipe tables
@@ -2982,7 +3057,7 @@ export function htmlToMarkdown(rawHtml, { baseUrl = DEFAULT_BASE_URL, headingOff
     const header = padRow(rows[0]);
     const sep = `| ${Array(colCount).fill("---").join(" | ")} |`;
     const body = rows.slice(1).map(padRow);
-    return `\n\n${[header, sep, ...body].join("\n")}\n\n`;
+    return stashBlock([header, sep, ...body].join("\n"));
   });
 
   // 3) Details / Summary blocks
@@ -2991,7 +3066,7 @@ export function htmlToMarkdown(rawHtml, { baseUrl = DEFAULT_BASE_URL, headingOff
     const summary = sumMatch ? inlineHtmlToMarkdown(sumMatch[1], baseUrl) : "";
     const rest = sumMatch ? inner.replace(sumMatch[0], "") : inner;
     const body = inlineHtmlToMarkdown(rest, baseUrl);
-    return `\n\n${summary ? `**${summary}**\n\n` : ""}${body}\n\n`;
+    return stashBlock(`${summary ? `**${summary}**\n\n` : ""}${body}`.trim());
   });
 
   // 4) Blockquotes
@@ -3004,7 +3079,7 @@ export function htmlToMarkdown(rawHtml, { baseUrl = DEFAULT_BASE_URL, headingOff
       .filter(Boolean)
       .map((line) => `> ${line}`)
       .join("\n");
-    return `\n\n${quoted}\n\n`;
+    return stashBlock(quoted);
   });
 
   // 5) Ordered and unordered lists
@@ -3018,7 +3093,7 @@ export function htmlToMarkdown(rawHtml, { baseUrl = DEFAULT_BASE_URL, headingOff
         items.push(`${idx}. ${text}`);
       }
     }
-    return items.length ? `\n\n${items.join("\n")}\n\n` : "";
+    return items.length ? stashBlock(items.join("\n")) : "";
   });
 
   html = html.replace(/<ul\b[^>]*>([\s\S]*?)<\/ul>/gi, (_, inner) => {
@@ -3027,7 +3102,7 @@ export function htmlToMarkdown(rawHtml, { baseUrl = DEFAULT_BASE_URL, headingOff
       const text = inlineHtmlToMarkdown(li[1], baseUrl).replace(/\n+/g, " ");
       if (text) items.push(`- ${text}`);
     }
-    return items.length ? `\n\n${items.join("\n")}\n\n` : "";
+    return items.length ? stashBlock(items.join("\n")) : "";
   });
 
   // 6) Headings
@@ -3035,47 +3110,33 @@ export function htmlToMarkdown(rawHtml, { baseUrl = DEFAULT_BASE_URL, headingOff
     const text = inlineHtmlToMarkdown(inner, baseUrl).replace(/\n+/g, " ");
     if (!text) return "";
     const depth = Math.min(6, Math.max(1, Number(lvl) + headingOffset));
-    return `\n\n${"#".repeat(depth)} ${text}\n\n`;
+    return stashBlock(`${"#".repeat(depth)} ${text}`);
   });
 
   // 7) Horizontal rules & paragraphs
-  html = html.replace(/<hr\s*\/?>/gi, "\n\n---\n\n");
+  html = html.replace(/<hr\s*\/?>/gi, () => stashBlock("---"));
   html = html.replace(/<p\b[^>]*>([\s\S]*?)<\/p>/gi, (_, inner) => {
     const text = inlineHtmlToMarkdown(inner, baseUrl);
-    return text ? `\n\n${text}\n\n` : "";
+    return text ? stashBlock(text) : "";
   });
 
-  // 8) Convert any remaining top-level inline markup without stripping literal "< ... >" math expressions
-  html = html
-    .replace(/<\/?(?:div|section|article|header|footer|aside|main|span)\b[^>]*>/gi, "\n")
-    .replace(/<br\s*\/?>/gi, "  \n")
-    .replace(
-      /<a\b[^>]*\bhref\s*=\s*(["'])([\s\S]*?)\1[^>]*>([\s\S]*?)<\/a>/gi,
-      (_, _q, rawHref, inner) => {
-        const label = normalizeTypography(decodeEntitiesDeep(stripTags(inner))).replace(/\s+/g, " ").trim();
-        const abs = absoluteUrl(rawHref, baseUrl);
-        if (!label) return abs || "";
-        if (!abs) return label;
-        if (label === abs) return abs;
-        return `[${label}](${abs})`;
-      },
-    )
-    .replace(/<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi, (_, inner) => {
-      const clean = inlineHtmlToMarkdown(inner, baseUrl).trim();
-      return clean ? `**${clean}**` : "";
+  // 8) Process ONLY leftover top-level HTML outside stashed blocks, then restore placeholders
+  const assembled = html
+    .split(/(\uE000SDMD\d+\uE001)/g)
+    .map((segment) => {
+      const m = segment.match(/^\uE000SDMD(\d+)\uE001$/);
+      if (m) return blockStash[Number(m[1])] ?? "";
+      if (!segment.trim()) return segment;
+      const cleaned = segment.replace(/<\/?(?:div|section|article|header|footer|aside|main|span)\b[^>]*>/gi, "\n");
+      return cleaned
+        .split(/\n+/)
+        .map((line) => inlineHtmlToMarkdown(line, baseUrl))
+        .filter(Boolean)
+        .join("\n\n");
     })
-    .replace(/<(?:em|i)\b[^>]*>([\s\S]*?)<\/(?:em|i)>/gi, (_, inner) => {
-      const clean = inlineHtmlToMarkdown(inner, baseUrl).trim();
-      return clean ? `*${clean}*` : "";
-    })
-    .replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_, inner) => {
-      const clean = decodeEntitiesDeep(stripTags(inner)).replace(/`/g, "'").trim();
-      return clean ? `\`${clean}\`` : "";
-    })
-    .replace(/<\/?[a-z][a-z0-9:-]*(?:\s[^>]*)?\/?>/gi, " ");
-  html = normalizeTypography(decodeEntitiesDeep(html));
+    .join("");
 
-  return neutralizeMarkdownHtml(html)
+  return neutralizeMarkdownHtml(assembled)
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
@@ -3246,7 +3307,10 @@ export function renderLlmsFullTxt(articles, { baseUrl = DEFAULT_BASE_URL, nowMs 
       sections.push("", bodyMd);
     }
 
-    if (faq.length) {
+    const bodyHasFaqSection = /^#{2,6}\s+.*(?:\(FAQ\)|\bFAQ\b|Najczę(?:stsz|ściej)\s+(?:zadawane\s+)?pytania)/im.test(
+      bodyMd,
+    );
+    if (faq.length && !bodyHasFaqSection) {
       sections.push("", "#### Najczęstsze pytania (FAQ)", "");
       for (const entry of faq) {
         sections.push(`- **${normalizeTypography(entry.question.trim())}** ${normalizeTypography(entry.answer.trim())}`);

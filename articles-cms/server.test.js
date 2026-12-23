@@ -2252,12 +2252,17 @@ test("Stage 2B GEO & SEO: /llms.txt, /llms-full.txt, htmlToMarkdown, dynamic sit
   assert.equal(videoNodes[1].potentialAction["@type"], "SeekToAction");
   assert.equal(faqNode, undefined, "FAQPage must stay omitted unless metadata.faq_schema === true");
 
-  // Index collectionIndexJsonLd uses @id, WebSite @id and typographic en-dash
+  // Index collectionIndexJsonLd uses Organization + CollectionPage + BreadcrumbList in @graph
   const indexHtml = await (await fetch(`${base}/artykuly-historyczne`)).text();
   const { nodes: indexNodes } = extractJsonLdNodes(indexHtml);
+  const indexOrgNode = indexNodes.find((n) => n["@type"] === "Organization");
   const collectionNode = indexNodes.find((n) => n["@type"] === "CollectionPage");
+  assert.ok(indexOrgNode, "Index @graph must include Organization node referenced by CollectionPage.publisher");
+  assert.equal(indexOrgNode["@id"], "https://swiadek-dziejow.pl/#organization");
+  assert.equal(indexOrgNode.publishingPrinciples, "https://swiadek-dziejow.pl/o-projekcie#zrodla");
   assert.equal(collectionNode["@id"], "https://swiadek-dziejow.pl/artykuly-historyczne#collection");
   assert.equal(collectionNode.isPartOf["@id"], "https://swiadek-dziejow.pl/#website");
+  assert.equal(collectionNode.publisher["@id"], "https://swiadek-dziejow.pl/#organization");
   assert.match(collectionNode.description, /Świadka Dziejów – eseje/);
 
   // 3d) Validation of metadata.key_facts, metadata.faq_schema & metadata.sources via POST /api/mumro/articles
@@ -2318,4 +2323,94 @@ test("Stage 2B GEO & SEO: /llms.txt, /llms-full.txt, htmlToMarkdown, dynamic sit
     })
   ).json();
   assert.equal(rollupAfterBots.hosts["swiadek-dziejow.pl"].pageviews, 0, "AI bots must not inflate pageviews");
+});
+
+test("Stage 2B review fixes (#43/#44): htmlToMarkdown no double-processing, FAQ dedupe in /llms-full.txt, multi-heading/prose-link citations & normalizeMetadata sources SSRF guard", { timeout: 15000 }, async (t) => {
+  // 1) htmlToMarkdown must NOT convert escaped &lt;a&gt; text into active Markdown links or strip <meta> inside <code>
+  const escapedLinkMd = htmlToMarkdown(
+    '<p>Przykład: &lt;a href="https://evil.example/phish"&gt;kliknij&lt;/a&gt;</p>',
+  );
+  assert.doesNotMatch(escapedLinkMd, /\[kliknij\]\(https:\/\/evil\.example\/phish\)/);
+  assert.equal(escapedLinkMd, 'Przykład: <a href="https://evil.example/phish">kliknij</a>');
+
+  const codeTagMd = htmlToMarkdown(
+    '<p>Użyj <code>&lt;meta name="robots"&gt;</code> oraz <strong><code>&lt;link rel="canonical"&gt;</code></strong> w nagłówku.</p>',
+  );
+  assert.equal(
+    codeTagMd,
+    'Użyj `<meta name="robots">` oraz **`<link rel="canonical">`** w nagłówku.',
+  );
+
+  // Bare top-level HTML outside <p> still converts cleanly alongside stashed blocks
+  const mixedMd = htmlToMarkdown('<p>Akapit 1</p><div><strong>Wstęp</strong> i <a href="/o-projekcie">opis</a></div>');
+  assert.match(mixedMd, /Akapit 1/);
+  assert.match(mixedMd, /\*\*Wstęp\*\* i \[opis\]\(https:\/\/swiadek-dziejow\.pl\/o-projekcie\)/);
+
+  // 2) extractArticleCitations: earlier prose heading containing "źródłach" must NOT hide terminal "Źródła i bibliografia"
+  const multiHeadingCitations = extractArticleCitations(
+    { metadata: {} },
+    [
+      "<h2>Mieszko pojawia się w źródłach</h2>",
+      "<p>Pierwszy historyczny władca Polan pojawia się u Widukinda.</p>",
+      "<h2>Źródła i bibliografia</h2>",
+      '<ul><li><a href="https://muzhp.pl/kalendarium/chrzest-mieszka-i">Muzeum Historii Polski, „Chrzest Mieszka I”</a></li><li>Polona, kronika Widukinda z Korbei</li></ul>',
+    ].join("\n"),
+  );
+  assert.deepEqual(multiHeadingCitations, [
+    "Muzeum Historii Polski, „Chrzest Mieszka I”",
+    "Polona, kronika Widukinda z Korbei",
+  ]);
+
+  // Terminal dedicated bibliography with <p> prose links (no <li>) extracts external https:// citations & skips internal links
+  const proseBibCitations = extractArticleCitations(
+    { metadata: {} },
+    [
+      "<h2>Źródła i bibliografia</h2>",
+      '<p>Opracowano na podstawie <a href="https://en.wikipedia.org/wiki/Marian_Rejewski">biografii Mariana Rejewskiego</a>, <a href="https://history.blog.gov.uk/enigma">archiwum rządowego UK</a> oraz <a href="https://swiadek-dziejow.pl/o-projekcie">strony projektu</a> i <a href="https://127.0.0.1/local">lokalnego linku</a>.</p>',
+    ].join("\n"),
+  );
+  assert.deepEqual(proseBibCitations, [
+    "biografii Mariana Rejewskiego – https://en.wikipedia.org/wiki/Marian_Rejewski",
+    "archiwum rządowego UK – https://history.blog.gov.uk/enigma",
+  ]);
+
+  // 3) Live integration: FAQ dedupe in /llms-full.txt + normalizeMetadata SSRF guard on disk-loaded metadata.sources
+  const { base } = await startInProcessCms(t, [
+    {
+      external_id: "faq-in-body",
+      source_key: "rev:1",
+      slug: "artykul-z-faq-w-tresci",
+      title: "Artykuł z FAQ w treści",
+      content_html: [
+        "<h2>Wstęp</h2><p>Tekst historyczny.</p>",
+        "<h2>Najczęściej zadawane pytania (FAQ)</h2>",
+        "<p><strong>Pytanie pierwsze?</strong> Odpowiedź pierwsza z treści.</p>",
+      ].join("\n"),
+      status: "published",
+      published_at: "2026-12-20T10:00:00Z",
+      metadata: {
+        faq: [{ question: "Pytanie pierwsze?", answer: "Odpowiedź pierwsza z metadanych." }],
+        sources: [
+          { title: "Wewnętrzny serwer", url: "https://127.0.0.1/secret" },
+          { title: "Muzeum Historii Polski", url: "https://muzhp.pl/artykul" },
+        ],
+      },
+    },
+  ]);
+
+  const fullMd = await (await fetch(`${base}/llms-full.txt`)).text();
+  const faqHeadingMatches = fullMd.match(/^####\s+.*FAQ/gm) || [];
+  assert.equal(faqHeadingMatches.length, 1, "Must not duplicate FAQ section when content_html already includes FAQ heading");
+  assert.doesNotMatch(fullMd, /#### Najczęstsze pytania \(FAQ\)/);
+  assert.doesNotMatch(fullMd, /Odpowiedź pierwsza z metadanych\./);
+  assert.match(fullMd, /Odpowiedź pierwsza z treści\./);
+  assert.doesNotMatch(fullMd, /127\.0\.0\.1/, "normalizeMetadata must strip private/local metadata.sources[].url");
+  assert.match(fullMd, /\[Muzeum Historii Polski\]\(https:\/\/muzhp\.pl\/artykul\)/);
+
+  const artHtml = await (await fetch(`${base}/artykuly-historyczne/artykul-z-faq-w-tresci`)).text();
+  const artNode = extractJsonLdNodes(artHtml).nodes.find((n) => n["@type"] === "Article");
+  assert.deepEqual(artNode.citation, [
+    "Wewnętrzny serwer",
+    "Muzeum Historii Polski – https://muzhp.pl/artykul",
+  ]);
 });
