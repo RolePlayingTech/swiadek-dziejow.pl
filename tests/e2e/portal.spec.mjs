@@ -625,7 +625,9 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
     expect(sentU).not.toContain("#private");
     expect(sentR).toBe("https://external.example");
     expect(sentR).not.toContain("topsecret");
-    expect(rollups.some((p) => p.goal === "outbound_youtube_click" && p.placement === "article_head")).toBe(true);
+    await expect
+      .poll(() => rollups.some((p) => p.goal === "outbound_youtube_click" && p.placement === "article_head"))
+      .toBe(true);
 
     // New incomplete campaign (?utm_source=newsletter) must RESET stale utm_medium/utm_campaign (#37)
     await page.goto("/?utm_source=newsletter");
@@ -651,6 +653,9 @@ test.describe("Portal E2E, navigation, search, sticky TOC & redirects", () => {
     await expect
       .poll(() => rollups.filter((p) => p.goal === "outbound_youtube_click" && p.video_id === "YEE7k9hQVOI").length - rollupCountBefore)
       .toBe(5);
+    await expect
+      .poll(() => mumroGifs.slice(gifCountBefore).filter((u) => u.searchParams.get("goal") === "outbound_youtube_click").length)
+      .toBe(1);
     const newCtaGifs = mumroGifs.slice(gifCountBefore).filter((u) => u.searchParams.get("goal") === "outbound_youtube_click");
     expect(newCtaGifs).toHaveLength(1);
     expect(newCtaGifs[0].searchParams.get("us")).toBe("newsletter");
