@@ -8,8 +8,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import vm from "node:vm";
 import { sanitizeHtml } from "./sanitize-html.js";
-import { createCmsServer, embedYouTube, foldPolish } from "./server.js";
+import { createCmsServer, embedYouTube, foldPolish, isPrivateOrLocalUrl } from "./server.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_PATH = path.join(__dirname, "server.js");
@@ -94,11 +95,16 @@ test("public copy, imports, structured data, search/tags and CSP hash work end-t
   assert.match(html, /<title>Historia i pamięć – opracowanie · Świadek Dziejów<\/title>/);
   assert.match(html, /<meta name="description" content="Dedykowany opis meta niezależny od leadu artykułu\.">/);
   assert.match(html, /<meta name="robots" content="index, follow, max-image-preview:large">/);
-  assert.match(html, /<meta property="og:image:width" content="1200">/);
-  assert.match(html, /<meta property="og:image:height" content="630">/);
+  // YouTube-only article cover fallback emits 1280x720 OG image dimensions
+  assert.match(html, /<meta property="og:image" content="https:\/\/i\.ytimg\.com\/vi\/7BHBd5FdgeM\/maxresdefault\.jpg">/);
+  assert.match(html, /<meta property="og:image:width" content="1280">/);
+  assert.match(html, /<meta property="og:image:height" content="720">/);
   assert.match(html, /<p class="article-standfirst">Opis – kontekst<\/p>/);
   assert.match(html, /Fakt – interpretacja/);
-  assert.match(html, /src="\/assets\/sd-analytics\.js\?v=20261201"/);
+  assert.match(html, /href="\/assets\/articles\.css\?v=20261222"/);
+  assert.match(html, /src="\/assets\/sd-analytics\.js\?v=20261222"/);
+  assert.match(html, /<a href="\/o-projekcie#prywatnosc">Prywatność i analityka<\/a>/);
+  assert.doesNotMatch(html, /Prywatność i statystyki/);
   assert.doesNotMatch(html, /class="brand"[^>]*aria-label=/);
   assert.doesNotMatch(html, /\u2014|&mdash;|&#8212;/);
   assert.match(html, /data-yt="7BHBd5FdgeM"/);
@@ -140,11 +146,17 @@ test("public copy, imports, structured data, search/tags and CSP hash work end-t
     const redirect = await fetch(base + alias, { redirect: "manual" });
     assert.equal(redirect.status, 301);
     assert.equal(redirect.headers.get("location"), canonical);
+    assert.equal(redirect.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains");
+    assert.equal(redirect.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(redirect.headers.get("x-frame-options"), "SAMEORIGIN");
+    assert.ok(redirect.headers.get("content-security-policy"));
   }
 
-  // Index CollectionPage JSON-LD and tag/query filter
+  // Index CollectionPage JSON-LD, default 1200x630 OG card and tag/query filter
   const indexHtml = await (await fetch(`${base}/artykuly-historyczne`)).text();
   assert.match(indexHtml, /"@type":"CollectionPage"/);
+  assert.match(indexHtml, /<meta property="og:image:width" content="1200">/);
+  assert.match(indexHtml, /<meta property="og:image:height" content="630">/);
   assert.match(indexHtml, /<meta name="robots" content="index, follow, max-image-preview:large">/);
   const filteredHtml = await (await fetch(`${base}/artykuly-historyczne?tag=Polska&q=pamięć`)).text();
   assert.match(filteredHtml, /<meta name="robots" content="noindex, follow">/);
@@ -191,6 +203,8 @@ test("public copy, imports, structured data, search/tags and CSP hash work end-t
 
   const draft = await fetch(`${base}/artykuly-historyczne/nowy-tekst/`, { redirect: "manual" });
   assert.equal(draft.status, 404);
+  assert.equal(draft.headers.get("x-robots-tag"), "noindex");
+  assert.equal(draft.headers.get("cache-control"), "no-store");
   const errorPage = await draft.text();
   assert.match(errorPage, /<meta name="robots" content="noindex">/);
   assert.doesNotMatch(errorPage, /rel="canonical"/);
@@ -1550,4 +1564,380 @@ test("P1 hardening: 405 on non-GET public routes, 400 on malformed Host, product
     [],
     "Zero .lock or .tmp files allowed after SIGTERM graceful shutdown",
   );
+});
+
+test("Stage 2A review fixes: #41 server-filtered search UX, YT index card fallback, dynamic og:image dimensions, embedYouTube edge cases, SSRF IPv6/benchmark, metrics retry & 301/404 headers", { timeout: 20000 }, async (t) => {
+  // 1) Unit checks for tightened isPrivateOrLocalUrl (IPv4-compatible IPv6, IPv4-translated, fec0::/10, 198.18.0.0/15)
+  for (const blockedUrl of [
+    "https://[::127.0.0.1]/a.png",
+    "https://[::7f00:1]/a.png",
+    "https://[::10.0.0.1]/a.png",
+    "https://[::ffff:0:127.0.0.1]/a.png",
+    "https://[::ffff:0:7f00:1]/a.png",
+    "https://[::ffff:0:10.0.0.1]/a.png",
+    "https://[fec0::1]/a.png",
+    "https://[feff::1]/a.png",
+    "https://198.18.0.1/a.png",
+    "https://198.19.255.254/a.png",
+    "https://[::ffff:198.18.0.1]/a.png",
+  ]) {
+    assert.equal(isPrivateOrLocalUrl(blockedUrl), true, `Expected blocked private/local URL: ${blockedUrl}`);
+  }
+  for (const allowedUrl of [
+    "https://198.20.0.1/a.png",
+    "https://198.17.255.255/a.png",
+    "https://[2606:4700:4700::1111]/a.png",
+    "https://cdn.example.com/cover.webp",
+    "/assets/articles/enigma-social.jpg",
+  ]) {
+    assert.equal(isPrivateOrLocalUrl(allowedUrl), false, `Expected allowed public URL: ${allowedUrl}`);
+  }
+
+  // 2) Unit checks for embedYouTube edge cases
+  // 2a) <figure> with 2 YouTube iframes must not drop the second iframe (direct or div-wrapped)
+  const twoIframes = embedYouTube(
+    '<figure><iframe src="https://www.youtube.com/embed/Bd5HwWzBNY0" title="Część 1"></iframe><iframe src="https://www.youtube.com/embed/YEE7k9hQVOI" title="Część 2"></iframe></figure>',
+  );
+  assert.match(twoIframes, /data-yt="Bd5HwWzBNY0"/);
+  assert.match(twoIframes, /data-yt="YEE7k9hQVOI"/);
+
+  const wrappedAndBareIframes = embedYouTube(
+    '<figure><div><iframe src="https://www.youtube.com/embed/Bd5HwWzBNY0"></iframe></div><iframe src="https://www.youtube.com/embed/7BHBd5FdgeM"></iframe></figure>',
+  );
+  assert.match(wrappedAndBareIframes, /data-yt="Bd5HwWzBNY0"/);
+  assert.match(wrappedAndBareIframes, /data-yt="7BHBd5FdgeM"/);
+
+  // 2b) Multi-sentence prose <p> ending in a YouTube link must NOT be hijacked into <figure><figcaption>
+  const proseParagraphs = [
+    '<p>W 1905 roku doszło do bitwy pod Cuszimą. Rosyjska flota straciła 21 okrętów. <a href="https://youtu.be/Bd5HwWzBNY0">Zobacz analizę</a>.</p>',
+    '<p>Film o tej bitwie ukazał się niedawno. Zawiera archiwalne mapy i komentarze. <a href="https://youtu.be/Bd5HwWzBNY0">Obejrzyj na YouTube</a></p>',
+    '<p>Bitwa pod Grunwaldem była przełomem w wojnie z zakonem. <a href="https://youtu.be/Bd5HwWzBNY0">Zobacz rekonstrukcję</a>.</p>',
+  ];
+  for (const prose of proseParagraphs) {
+    const out = embedYouTube(prose);
+    assert.equal(out, prose, `Prose paragraph must not be hijacked: ${prose}`);
+  }
+
+  // Dedicated single-sentence video CTA <p> still converts to .yt-embed
+  const dedicatedCta = embedYouTube(
+    '<p>Film dokumentalny o św. Mikołaju z Miry na kanale Świadek Dziejów. <a href="https://www.youtube.com/watch?v=Bd5HwWzBNY0">Obejrzyj na YouTube</a></p>',
+  );
+  assert.match(dedicatedCta, /<figure class="yt-embed">/);
+  assert.match(dedicatedCta, /data-yt="Bd5HwWzBNY0"/);
+
+  // 2c) Preserve safe clickable YouTube watch link inside <figcaption> for no-JS/RSS readers (#36)
+  const figWithWatchLink = embedYouTube(
+    '<figure><div><iframe src="https://www.youtube.com/embed/Bd5HwWzBNY0?start=95" title="Bitwa pod Cuszimą"></iframe></div><figcaption>Film dokumentalny — analiza źródeł. <a href="https://youtu.be/Bd5HwWzBNY0?t=95" onclick="alert(1)">Obejrzyj na YouTube</a></figcaption></figure>',
+  );
+  assert.doesNotMatch(figWithWatchLink, /<figure[^>]*>\s*<figure/i);
+  assert.doesNotMatch(figWithWatchLink, /onclick=/i);
+  assert.match(
+    figWithWatchLink,
+    /<figcaption>Film dokumentalny – analiza źródeł\. <a href="https:\/\/www\.youtube\.com\/watch\?v=Bd5HwWzBNY0&amp;t=95" target="_blank" rel="noopener noreferrer">Obejrzyj na YouTube<\/a><\/figcaption>/,
+  );
+
+  // Malicious link inside <figcaption> must NOT be preserved as <a>
+  const figWithBadLink = embedYouTube(
+    '<figure><iframe src="https://www.youtube.com/embed/Bd5HwWzBNY0"></iframe><figcaption>Opis filmu <a href="javascript:alert(1)">klik</a></figcaption></figure>',
+  );
+  assert.doesNotMatch(figWithBadLink, /<a\b/i);
+  assert.match(figWithBadLink, /<figcaption>Opis filmu klik<\/figcaption>/);
+
+  // 3) HTTP tests: YT index card fallback, dynamic og:image dimensions, #41 server-filtered search & 301/404 headers
+  const { base } = await startInProcessCms(t, [
+    {
+      external_id: "yt-featured",
+      source_key: "s:yt1",
+      slug: "yt-featured-mikolaj",
+      title: "Święty Mikołaj – odcinek YouTube",
+      excerpt: "Artykuł z samym filmem YouTube jako kartą główną.",
+      content_html: '<figure><iframe src="https://www.youtube.com/embed/Bd5HwWzBNY0"></iframe></figure>',
+      status: "published",
+      published_at: "2026-12-20T12:00:00Z",
+      metadata: { tags: ["Historia Polski", "Mikołaj"] },
+    },
+    {
+      external_id: "yt-grid",
+      source_key: "s:yt2",
+      slug: "yt-grid-piast",
+      title: "Państwo Piastów – odcinek YouTube",
+      excerpt: "Karta z samym wideo w siatce artykułów.",
+      content_html: '<p><a href="https://youtu.be/YEE7k9hQVOI">Obejrzyj film</a></p>',
+      status: "published",
+      published_at: "2026-12-18T12:00:00Z",
+      previous_slugs: ["stary-slug-piast"],
+      metadata: { tags: ["Historia Polski", "Piastowie"] },
+    },
+    {
+      external_id: "feat-dims",
+      source_key: "s:feat1",
+      slug: "featured-z-wymiarami",
+      title: "Artykuł z wymiarami featured_image",
+      excerpt: "Test wymiarów 1600x900.",
+      featured_image: {
+        url: "/assets/articles/enigma-social.jpg",
+        alt: "Enigma",
+        width: 1600,
+        height: 900,
+      },
+      content_html: "<p>Treść z dedykowanym obrazkiem.</p>",
+      status: "published",
+      published_at: "2026-12-15T12:00:00Z",
+    },
+    {
+      external_id: "feat-nodims",
+      source_key: "s:feat2",
+      slug: "featured-bez-wymiarow",
+      title: "Artykuł bez wymiarów featured_image",
+      featured_image: { url: "/assets/articles/enigma-social.jpg", alt: "Enigma" },
+      content_html: "<p>Treść bez zadeklarowanych wymiarów.</p>",
+      status: "published",
+      published_at: "2026-12-14T12:00:00Z",
+    },
+    {
+      external_id: "body-img-only",
+      source_key: "s:body1",
+      slug: "obraz-w-tresci",
+      title: "Artykuł z obrazkiem w treści",
+      content_html: '<p><img src="/assets/enigma.webp" alt="Enigma"></p>',
+      status: "published",
+      published_at: "2026-12-13T12:00:00Z",
+    },
+    {
+      external_id: "default-card",
+      source_key: "s:def1",
+      slug: "domyslna-karta-og",
+      title: "Artykuł bez grafiki i wideo",
+      content_html: "<p>Czysty esej historyczny.</p>",
+      status: "published",
+      published_at: "2026-12-12T12:00:00Z",
+    },
+  ]);
+
+  // 3a) Index covers: both featured and grid YouTube-only cards emit class="yt-thumb" + data-yt-fallback
+  const idxHtml = await (await fetch(`${base}/artykuly-historyczne`)).text();
+  assert.doesNotMatch(idxHtml, /data-server-filtered="1"/, "Unfiltered index must not emit data-server-filtered");
+  assert.match(
+    idxHtml,
+    /<div class="featured-media">\s*<img src="https:\/\/i\.ytimg\.com\/vi\/Bd5HwWzBNY0\/maxresdefault\.jpg" class="yt-thumb" data-yt-fallback="https:\/\/i\.ytimg\.com\/vi\/Bd5HwWzBNY0\/hqdefault\.jpg" alt="" width="1200" height="630" fetchpriority="high" decoding="async">/,
+  );
+  assert.match(
+    idxHtml,
+    /<div class="card-media">\s*<img src="https:\/\/i\.ytimg\.com\/vi\/YEE7k9hQVOI\/maxresdefault\.jpg" class="yt-thumb" data-yt-fallback="https:\/\/i\.ytimg\.com\/vi\/YEE7k9hQVOI\/hqdefault\.jpg" alt="" width="1200" height="630" loading="lazy" decoding="async">/,
+  );
+  assert.match(
+    idxHtml,
+    /<div class="card-media">\s*<img src="\/assets\/articles\/enigma-social\.jpg" alt="" width="1200" height="630" loading="lazy" decoding="async">/,
+  );
+
+  // Tag-only index (?tag=...) does NOT emit data-server-filtered="1"
+  const tagOnlyHtml = await (await fetch(`${base}/artykuly-historyczne?tag=Historia%20Polski`)).text();
+  assert.doesNotMatch(tagOnlyHtml, /data-server-filtered="1"/);
+
+  // Query-filtered index (?q=Mikolaj) emits data-server-filtered="1"
+  const qFilteredHtml = await (await fetch(`${base}/artykuly-historyczne?q=Mikolaj`)).text();
+  assert.match(qFilteredHtml, /<form class="articles-filter"[^>]*data-server-filtered="1"/);
+
+  // Execute the actual PAGE_SCRIPT in vm.runInNewContext to verify #41 runtime behavior
+  const pageScript = [...qFilteredHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)[1];
+  function runPageScriptSearchScenario({ serverFiltered, initialValue, initialStatus, activeTag = "", cards = [] }) {
+    const listeners = {};
+    const searchForm = {
+      getAttribute: (name) => (name === "data-server-filtered" && serverFiltered ? "1" : null),
+    };
+    const searchInput = {
+      value: initialValue,
+      closest: (sel) => (sel === ".articles-filter" ? searchForm : null),
+      addEventListener: (ev, fn) => {
+        listeners[ev] = fn;
+      },
+    };
+    const statusEl = { textContent: initialStatus };
+    const domItems = cards.map((card) => ({
+      hidden: false,
+      getAttribute: (name) => (name === "data-search" ? card.search : null),
+    }));
+    const sandbox = {
+      window: { addEventListener: () => {} },
+      document: {
+        documentElement: { classList: { add: () => {} } },
+        getElementById: (id) => {
+          if (id === "articleSearch") return searchInput;
+          if (id === "filterStatus") return statusEl;
+          return null;
+        },
+        querySelector: (sel) => {
+          if (sel === '.articles-filter input[name="tag"]' && activeTag) return { value: activeTag };
+          return null;
+        },
+        querySelectorAll: (sel) => (sel === "[data-article-item]" ? domItems : []),
+        addEventListener: () => {},
+      },
+    };
+    vm.runInNewContext(pageScript, sandbox);
+    return {
+      triggerInput(nextValue) {
+        searchInput.value = nextValue;
+        if (listeners.input) listeners.input();
+      },
+      statusEl,
+      domItems,
+    };
+  }
+
+  // Server-filtered (?q=Mikolaj) -> typing "Piast" keeps card visible & prompts submit instead of "Pasujące artykuły: 0"
+  const serverFilteredRun = runPageScriptSearchScenario({
+    serverFiltered: true,
+    initialValue: "Mikolaj",
+    initialStatus: "Znaleziono wpisów: 1 · fraza: „Mikolaj”",
+    cards: [{ search: "swiety mikolaj odcinek youtube" }],
+  });
+  serverFilteredRun.triggerInput("Piast");
+  assert.equal(serverFilteredRun.domItems[0].hidden, false, "Server-filtered DOM subset must remain visible");
+  assert.doesNotMatch(serverFilteredRun.statusEl.textContent, /Pasujące artykuły: 0/);
+  assert.equal(
+    serverFilteredRun.statusEl.textContent,
+    "Naciśnij Enter lub kliknij Szukaj, aby przeszukać wszystkie artykuły",
+  );
+  // Restoring equivalent query (diacritic-folded) restores initial server status
+  serverFilteredRun.triggerInput("Mikołaj");
+  assert.equal(serverFilteredRun.statusEl.textContent, "Znaleziono wpisów: 1 · fraza: „Mikolaj”");
+
+  // Server-filtered with 0 matching items still guides user to submit when editing query
+  const serverFilteredEmptyRun = runPageScriptSearchScenario({
+    serverFiltered: true,
+    initialValue: "nieistnieje",
+    initialStatus: "Znaleziono wpisów: 0 · fraza: „nieistnieje”",
+    cards: [],
+  });
+  serverFilteredEmptyRun.triggerInput("Piast");
+  assert.equal(
+    serverFilteredEmptyRun.statusEl.textContent,
+    "Naciśnij Enter lub kliknij Szukaj, aby przeszukać wszystkie artykuły",
+  );
+
+  // Server-filtered with both ?tag=... and ?q=... guides searching within active topic
+  const serverFilteredTagRun = runPageScriptSearchScenario({
+    serverFiltered: true,
+    initialValue: "Mikolaj",
+    initialStatus: "Znaleziono wpisów: 1 · temat: „Historia Polski” · fraza: „Mikolaj”",
+    activeTag: "Historia Polski",
+    cards: [{ search: "swiety mikolaj" }],
+  });
+  serverFilteredTagRun.triggerInput("Piast");
+  assert.equal(serverFilteredTagRun.domItems[0].hidden, false);
+  assert.equal(
+    serverFilteredTagRun.statusEl.textContent,
+    "Naciśnij Enter lub kliknij Szukaj, aby przeszukać artykuły w tym temacie",
+  );
+
+  // Unfiltered index (no ?q=) keeps instant client-side filtering across all DOM cards
+  const clientFilteredRun = runPageScriptSearchScenario({
+    serverFiltered: false,
+    initialValue: "",
+    initialStatus: "",
+    cards: [{ search: "swiety mikolaj" }, { search: "panstwo piastow" }],
+  });
+  clientFilteredRun.triggerInput("Piast");
+  assert.equal(clientFilteredRun.domItems[0].hidden, true);
+  assert.equal(clientFilteredRun.domItems[1].hidden, false);
+  assert.equal(clientFilteredRun.statusEl.textContent, "Pasujące artykuły: 1");
+
+  // 3b) Dynamic og:image:width / og:image:height across all 5 cases
+  const featDimsHtml = await (await fetch(`${base}/artykuly-historyczne/featured-z-wymiarami`)).text();
+  assert.match(featDimsHtml, /<meta property="og:image:width" content="1600">/);
+  assert.match(featDimsHtml, /<meta property="og:image:height" content="900">/);
+
+  const ytOnlyHtml = await (await fetch(`${base}/artykuly-historyczne/yt-featured-mikolaj`)).text();
+  assert.match(ytOnlyHtml, /<meta property="og:image:width" content="1280">/);
+  assert.match(ytOnlyHtml, /<meta property="og:image:height" content="720">/);
+
+  const defaultOgHtml = await (await fetch(`${base}/artykuly-historyczne/domyslna-karta-og`)).text();
+  assert.match(defaultOgHtml, /<meta property="og:image:width" content="1200">/);
+  assert.match(defaultOgHtml, /<meta property="og:image:height" content="630">/);
+
+  for (const unknownDimSlug of ["featured-bez-wymiarow", "obraz-w-tresci"]) {
+    const h = await (await fetch(`${base}/artykuly-historyczne/${unknownDimSlug}`)).text();
+    assert.doesNotMatch(h, /property="og:image:width"/, `Expected omitted og:image:width on ${unknownDimSlug}`);
+    assert.doesNotMatch(h, /property="og:image:height"/, `Expected omitted og:image:height on ${unknownDimSlug}`);
+  }
+
+  // 3c) 301 previous_slugs redirect includes security headers; 404 (HTML + malformed URI + JSON) includes noindex & no-store
+  const prevSlugRedir = await fetch(`${base}/artykuly-historyczne/stary-slug-piast?utm_source=yt`, {
+    redirect: "manual",
+  });
+  assert.equal(prevSlugRedir.status, 301);
+  assert.equal(prevSlugRedir.headers.get("location"), "/artykuly-historyczne/yt-grid-piast?utm_source=yt");
+  assert.equal(prevSlugRedir.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains");
+  assert.equal(prevSlugRedir.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(prevSlugRedir.headers.get("x-frame-options"), "SAMEORIGIN");
+  assert.ok(prevSlugRedir.headers.get("content-security-policy"));
+
+  for (const notFoundPath of [
+    "/artykuly-historyczne/nie-istnieje-404",
+    "/artykuly-historyczne/%E0%A4%A",
+    "/nieznana-trasa-json",
+  ]) {
+    const nf = await fetch(`${base}${notFoundPath}`);
+    assert.equal(nf.status, 404, `Expected 404 for ${notFoundPath}`);
+    assert.equal(nf.headers.get("x-robots-tag"), "noindex", `Missing X-Robots-Tag on ${notFoundPath}`);
+    assert.equal(nf.headers.get("cache-control"), "no-store", `Missing Cache-Control: no-store on ${notFoundPath}`);
+  }
+
+  // 3d) HTTP 422 rejection of newly blocked SSRF ranges via POST /api/mumro/articles
+  for (const [id, url] of [
+    ["ssrf-v4compat", "https://[::127.0.0.1]/x.png"],
+    ["ssrf-v4trans", "https://[::ffff:0:127.0.0.1]/x.png"],
+    ["ssrf-sitelocal", "https://[fec0::1]/x.png"],
+    ["ssrf-benchmark", "https://198.18.0.1/x.png"],
+  ]) {
+    const r = await fetch(`${base}/api/mumro/articles`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer test-only-secret" },
+      body: JSON.stringify({
+        site: { id: "sec" },
+        article: { id, title: `SSRF ${id}`, status: "publish", featured_image: { url, alt: "Bad" } },
+      }),
+    });
+    assert.equal(r.status, 422, `Expected 422 for ${url}`);
+  }
+
+  // 4) Metrics flush retry after transient I/O error (without needing another request) + clean shutdown
+  const retrySetup = await startInProcessCms(t, [], { metricsFlushMs: 40 });
+  const rollupPath = path.join(retrySetup.dataDir, "analytics-rollup.json");
+  // Simulate transient I/O failure (EISDIR when reading/writing rollup file)
+  await fs.mkdir(rollupPath);
+
+  for (let i = 0; i < 2; i += 1) {
+    const r = await fetch(`${retrySetup.base}/api/mumro/article-metrics`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 Chrome/131.0" },
+      body: JSON.stringify({ host: "swiadek-dziejow.pl", event_type: "pageview", path: `/retry-${i}` }),
+    });
+    assert.equal(r.status, 202);
+  }
+
+  // Wait for initial flush attempt to fail and re-queue batch
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(retrySetup.cms.getStats().pendingMetricsCount, 2, "Failed flush must re-queue batch");
+
+  // Clear transient failure; retry timer must flush automatically with zero extra HTTP requests
+  await fs.rm(rollupPath, { recursive: true, force: true });
+  const deadline = Date.now() + 1500;
+  let flushed = false;
+  while (Date.now() < deadline) {
+    if (retrySetup.cms.getStats().pendingMetricsCount === 0) {
+      try {
+        const persisted = JSON.parse(await fs.readFile(rollupPath, "utf8"));
+        if (persisted?.hosts?.["swiadek-dziejow.pl"]?.pageviews === 2) {
+          flushed = true;
+          break;
+        }
+      } catch {
+        // Retry still completing
+      }
+    }
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  assert.equal(flushed, true, "Metrics retry timer must persist re-queued events once I/O recovers");
 });

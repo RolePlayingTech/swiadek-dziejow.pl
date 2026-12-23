@@ -184,12 +184,27 @@ const PAGE_SCRIPT = `
   var statusEl = document.getElementById("filterStatus");
   var featuredWrap = document.getElementById("featuredWrap");
   var items = Array.prototype.slice.call(document.querySelectorAll("[data-article-item]"));
-  if (searchInput && items.length) {
+  var searchForm = searchInput ? searchInput.closest(".articles-filter") : null;
+  var isServerFiltered = !!(searchForm && searchForm.getAttribute("data-server-filtered") === "1");
+  if (searchInput && (isServerFiltered || items.length)) {
     var activeTagInput = document.querySelector('.articles-filter input[name="tag"]');
     var hasActiveTag = !!(activeTagInput && activeTagInput.value);
     var initialStatus = statusEl ? statusEl.textContent : "";
+    var initialQuery = foldPolish(searchInput.value);
     searchInput.addEventListener("input", function () {
       var q = foldPolish(searchInput.value);
+      if (isServerFiltered) {
+        if (statusEl) {
+          if (q === initialQuery) {
+            statusEl.textContent = initialStatus;
+          } else if (hasActiveTag) {
+            statusEl.textContent = "Naciśnij Enter lub kliknij Szukaj, aby przeszukać artykuły w tym temacie";
+          } else {
+            statusEl.textContent = "Naciśnij Enter lub kliknij Szukaj, aby przeszukać wszystkie artykuły";
+          }
+        }
+        return;
+      }
       var visibleCount = 0;
       items.forEach(function (el) {
         var hay = el.getAttribute("data-search") || "";
@@ -286,12 +301,20 @@ function sendCached(req, res, { statusCode = 200, contentType, body, cacheContro
 
 function sendJson(res, statusCode, body) {
   withSecurityHeaders(res);
+  if (statusCode === 404) {
+    res.setHeader("X-Robots-Tag", "noindex");
+    res.setHeader("Cache-Control", "no-store");
+  }
   res.statusCode = statusCode;
   res.end(JSON.stringify(body));
 }
 
 function sendHtml(res, statusCode, html, req = null) {
   withSecurityHeaders(res, "text/html; charset=utf-8");
+  if (statusCode === 404) {
+    res.setHeader("X-Robots-Tag", "noindex");
+    res.setHeader("Cache-Control", "no-store");
+  }
   res.statusCode = statusCode;
   if (req && req.method === "HEAD") {
     res.end();
@@ -570,30 +593,64 @@ function extractPrimaryYouTubeId(article, html) {
   return metaVideo.id || ytFromMetaId || ytFromUrl || detectedIds[0] || null;
 }
 
-function resolveArticleLeadImage(article, sanitizedHtml, media) {
+function ytMaxResFallback(url) {
+  const match = String(url || "").match(/^https:\/\/i\.ytimg\.com\/vi\/([A-Za-z0-9_-]{11})\/maxresdefault\.jpg$/);
+  return match ? `https://i.ytimg.com/vi/${match[1]}/hqdefault.jpg` : "";
+}
+
+function resolveArticleLeadImageMeta(article, sanitizedHtml, media) {
   const featured = normalizeFeaturedImage(article.featured_image);
-  if (featured?.url) return featured.url;
+  if (featured?.url) {
+    return {
+      url: featured.url,
+      width: featured.width ?? null,
+      height: featured.height ?? null,
+      ytFallback: ytMaxResFallback(featured.url),
+    };
+  }
   if (media.image) {
     const safeMeta = sanitizeUrl(media.image, { allowHttp: false, allowSafeDataImage: false });
-    if (safeMeta) return safeMeta;
+    if (safeMeta) {
+      return {
+        url: safeMeta,
+        width: null,
+        height: null,
+        ytFallback: ytMaxResFallback(safeMeta),
+      };
+    }
   }
   const bodyImg = firstImageSrc(sanitizedHtml);
   if (bodyImg) {
     const safeBody = sanitizeUrl(bodyImg, { allowHttp: false, allowSafeDataImage: false });
-    if (safeBody) return safeBody;
+    if (safeBody) {
+      return {
+        url: safeBody,
+        width: null,
+        height: null,
+        ytFallback: ytMaxResFallback(safeBody),
+      };
+    }
   }
   const ytId = extractPrimaryYouTubeId(article, sanitizedHtml);
   if (ytId) {
-    return `https://i.ytimg.com/vi/${ytId}/maxresdefault.jpg`;
+    return {
+      url: `https://i.ytimg.com/vi/${ytId}/maxresdefault.jpg`,
+      width: 1280,
+      height: 720,
+      ytFallback: `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+    };
   }
-  return "";
+  return { url: "", width: null, height: null, ytFallback: "" };
 }
 
 function resolveCardCover(article) {
   const media = articleMedia(article);
   const sanitized = sanitizeHtml(media.html);
-  const lead = resolveArticleLeadImage(article, sanitized, media);
-  return lead || SITE_IMAGE;
+  const lead = resolveArticleLeadImageMeta(article, sanitized, media);
+  return {
+    src: lead.url || SITE_IMAGE,
+    ytFallback: lead.ytFallback || "",
+  };
 }
 
 function cleanVideoCaption(rawCaption) {
@@ -608,19 +665,58 @@ function cleanVideoCaption(rawCaption) {
   return cleaned;
 }
 
-function renderYouTube(videoId, caption, startSeconds = "") {
+function extractYouTubeWatchLinkFromHtml(htmlFragment) {
+  const str = String(htmlFragment || "");
+  const anchors = [...str.matchAll(/<a\b[^>]*\bhref\s*=\s*(["'])([\s\S]*?)\1[^>]*>([\s\S]*?)<\/a>/gi)];
+  for (const anchor of anchors) {
+    const yt = extractYouTubeInfo(anchor[2]);
+    if (!yt) continue;
+    const rawText = normalizeTypography(decodeHtmlEntities(stripTags(anchor[3])))
+      .replace(/\s+/g, " ")
+      .trim();
+    const restHtml = `${str.slice(0, anchor.index)} ${str.slice(anchor.index + anchor[0].length)}`;
+    return {
+      watchLink: {
+        id: yt.id,
+        start: yt.start,
+        text: rawText || "Obejrzyj na YouTube",
+      },
+      captionText: stripTags(restHtml),
+    };
+  }
+  return {
+    watchLink: null,
+    captionText: stripTags(str),
+  };
+}
+
+function renderYouTube(videoId, caption, startSeconds = "", watchLink = null) {
   const safeId = String(videoId).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 11);
   const safeStart = parseYouTubeStartSeconds(startSeconds);
   const thumbMaxRes = `https://i.ytimg.com/vi/${safeId}/maxresdefault.jpg`;
   const thumbFallback = `https://i.ytimg.com/vi/${safeId}/hqdefault.jpg`;
   const cleanCaption = cleanVideoCaption(caption);
+  const watchId = watchLink?.id ? String(watchLink.id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 11) : "";
+  const watchStart = watchId ? parseYouTubeStartSeconds(watchLink.start) : "";
+  const watchHref = watchId
+    ? `https://www.youtube.com/watch?v=${encodeURIComponent(watchId)}${watchStart ? `&t=${watchStart}` : ""}`
+    : "";
+  const watchText = watchHref
+    ? normalizeTypography(decodeHtmlEntities(String(watchLink.text || "")))
+        .replace(/\s+/g, " ")
+        .trim() || "Obejrzyj na YouTube"
+    : "";
   const label = cleanCaption ? `Odtwórz film: ${escapeAttr(cleanCaption)}` : "Odtwórz film na YouTube";
   const startAttr = safeStart ? ` data-yt-start="${safeStart}"` : "";
+  const watchAnchor = watchHref
+    ? `<a href="${escapeAttr(watchHref)}" target="_blank" rel="noopener noreferrer">${escapeHtml(watchText)}</a>`
+    : "";
+  const figcaptionInner = [cleanCaption ? escapeHtml(cleanCaption) : "", watchAnchor].filter(Boolean).join(" ");
   return `<figure class="yt-embed">
   <button type="button" class="yt-frame" data-yt="${safeId}"${startAttr} aria-label="${label}">
     <img class="yt-thumb" src="${thumbMaxRes}" data-yt-fallback="${thumbFallback}" width="1280" height="720" alt="" loading="lazy" decoding="async">
     <span class="yt-play" aria-hidden="true"><svg viewBox="0 0 68 48" width="72" height="50"><path class="yt-btn" d="M66.5 7.7c-.8-2.9-2.5-5.2-5.4-6C55.8.7 34 .7 34 .7s-21.8 0-27.1 1c-2.9.8-4.6 3.1-5.4 6C.5 13 .5 24 .5 24s0 11 1 16.3c.8 2.9 2.5 5.2 5.4 6 5.3 1 27.1 1 27.1 1s21.8 0 27.1-1c2.9-.8 4.6-3.1 5.4-6 1-5.3 1-16.3 1-16.3s0-11-1-16.3z"/><path d="M27 34.5 45 24 27 13.5z" fill="#fff"/></svg></span>
-  </button>${cleanCaption ? `\n  <figcaption>${escapeHtml(cleanCaption)}</figcaption>` : ""}
+  </button>${figcaptionInner ? `\n  <figcaption>${figcaptionInner}</figcaption>` : ""}
 </figure>`;
 }
 
@@ -637,18 +733,21 @@ export function embedYouTube(html) {
     if (!yt) return match;
     const figcapMatch = inner.match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i);
     const titleMatch = iframeMatch[1].match(/\btitle\s*=\s*(["'])([\s\S]*?)\1/i);
-    const withoutEmbed = inner
-      .replace(/<div\b[^>]*>\s*<iframe\b[^>]*><\/iframe>\s*<\/div>/i, "")
-      .replace(/<iframe\b[^>]*><\/iframe>/i, "")
-      .replace(/<figcaption\b[^>]*>[\s\S]*?<\/figcaption>/i, "");
-    // Only collapse the outer <figure> when it doesn't contain unrelated media/paragraphs.
-    if (/<(?:img|p|table|ul|ol|blockquote)\b/i.test(withoutEmbed)) {
+    const wrappedIframeRe = /<div\b[^>]*>\s*<iframe\b[^>]*><\/iframe>\s*<\/div>/i;
+    const withoutOneEmbed = wrappedIframeRe.test(inner)
+      ? inner.replace(wrappedIframeRe, "")
+      : inner.replace(/<iframe\b[^>]*><\/iframe>/i, "");
+    const withoutEmbed = withoutOneEmbed.replace(/<figcaption\b[^>]*>[\s\S]*?<\/figcaption>/i, "");
+    // Only collapse the outer <figure> when it doesn't contain unrelated media/paragraphs or extra iframes.
+    if (/<(?:img|iframe|p|table|ul|ol|blockquote)\b/i.test(withoutEmbed)) {
       return match;
     }
-    const figcapText = figcapMatch ? stripTags(figcapMatch[1]) : "";
+    const figcapParsed = figcapMatch
+      ? extractYouTubeWatchLinkFromHtml(figcapMatch[1])
+      : { watchLink: null, captionText: "" };
     const titleText = titleMatch ? stripTags(titleMatch[2]) : "";
-    const caption = figcapText || titleText;
-    return renderYouTube(yt.id, caption, yt.start);
+    const caption = figcapParsed.captionText || titleText;
+    return renderYouTube(yt.id, caption, yt.start, figcapParsed.watchLink);
   });
 
   // 1) Convert div-wrapped YouTube iframes (e.g. Mumro video blocks) into .yt-embed facade.
@@ -690,12 +789,23 @@ export function embedYouTube(html) {
     // If there is prose text after the link, this is an inline mention inside a real paragraph -> preserve <p>.
     if (afterText.length > 0) return match;
 
+    const beforeForSentences = beforeText
+      .replace(/[„"«][^”"»]*[”"»]/g, "")
+      .replace(/(?:^|\s)(?:św|sw|r|w|ok|np|tzn|tj|dr|prof|gen|kmdr|ks|nr|ul|al)\.\s+/gi, " ");
+    const hasMultipleSentences = /[.!?]\s+\S/.test(beforeForSentences);
+    const hasVideoIntroFraming =
+      /^(?:film|wideo|video|odcinek|materiał\s+wideo|dokument|nagranie|zobacz\s+(?:film|wideo|odcinek)|obejrzyj\s+(?:film|wideo|odcinek))\b/i.test(
+        beforeText,
+      );
+
     const isStandaloneLink = beforeText.length === 0;
     const isShortIntroColon = beforeText.length <= 120 && /[:\-–]$/.test(beforeText) && !/[.!?]/.test(beforeText);
     const isDedicatedVideoCta =
       beforeText.length <= 240 &&
+      !hasMultipleSentences &&
+      hasVideoIntroFraming &&
       /[.!?:–-]$/.test(beforeText) &&
-      /^(?:obejrzyj|zobacz|wideo|youtube|watch|https?:\/\/)/i.test(anchorLabel);
+      /^(?:obejrzyj|wideo|youtube|watch|https?:\/\/|zobacz\s+(?:film|wideo|odcinek|na\s+youtube))/i.test(anchorLabel);
 
     if (!isStandaloneLink && !isShortIntroColon && !isDedicatedVideoCta) {
       return match;
@@ -780,7 +890,48 @@ function isPrivateIpv4(a, b, c, d) {
   if (a === 169 && b === 254) return true; // Link-local & cloud metadata
   if (a === 172 && b >= 16 && b <= 31) return true;
   if (a === 192 && b === 168) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true; // Benchmarking 198.18.0.0/15
   return false;
+}
+
+function parseIpv6Groups(ip6) {
+  let addr = String(ip6 || "").toLowerCase();
+  if (!addr || addr.includes(":::")) return null;
+
+  const ipv4Tail = addr.match(/^(.*:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Tail) {
+    const octets = [Number(ipv4Tail[2]), Number(ipv4Tail[3]), Number(ipv4Tail[4]), Number(ipv4Tail[5])];
+    if (octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    const hi = ((octets[0] << 8) | octets[1]).toString(16);
+    const lo = ((octets[2] << 8) | octets[3]).toString(16);
+    addr = `${ipv4Tail[1]}${hi}:${lo}`;
+  }
+
+  const halves = addr.split("::");
+  if (halves.length > 2) return null;
+
+  const parsePart = (part) => {
+    if (!part) return [];
+    const segs = part.split(":");
+    const nums = [];
+    for (const seg of segs) {
+      if (!/^[0-9a-f]{1,4}$/.test(seg)) return null;
+      nums.push(Number.parseInt(seg, 16));
+    }
+    return nums;
+  };
+
+  const left = parsePart(halves[0]);
+  if (!left) return null;
+  if (halves.length === 1) return left.length === 8 ? left : null;
+
+  const right = parsePart(halves[1]);
+  if (!right) return null;
+
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+
+  return [...left, ...Array(missing).fill(0), ...right];
 }
 
 export function isPrivateOrLocalUrl(rawUrl) {
@@ -794,27 +945,26 @@ export function isPrivateOrLocalUrl(rawUrl) {
     // IPv6 literals are bracketed by the WHATWG URL parser (e.g. "[::1]", "[::ffff:7f00:1]").
     if (rawHost.startsWith("[") && rawHost.endsWith("]")) {
       const ip6 = rawHost.slice(1, -1);
-      if (!ip6 || ip6 === "::" || ip6 === "::1") return true;
-      const mappedHex = ip6.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-      if (mappedHex) {
-        const hi = Number.parseInt(mappedHex[1], 16);
-        const lo = Number.parseInt(mappedHex[2], 16);
-        return isPrivateIpv4((hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff);
+      const groups = parseIpv6Groups(ip6);
+      if (!groups) return true;
+      const [g0, g1, g2, g3, g4, g5, g6, g7] = groups;
+
+      // Unspecified (::), loopback (::1), and deprecated IPv4-compatible IPv6 (::/96, e.g. [::127.0.0.1] / [::7f00:1])
+      if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return true;
+      // IPv4-mapped IPv6 (::ffff:0:0/96)
+      if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff) {
+        return isPrivateIpv4((g6 >> 8) & 0xff, g6 & 0xff, (g7 >> 8) & 0xff, g7 & 0xff);
       }
-      const mappedDot = ip6.match(/^::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-      if (mappedDot) {
-        return isPrivateIpv4(
-          Number(mappedDot[1]),
-          Number(mappedDot[2]),
-          Number(mappedDot[3]),
-          Number(mappedDot[4]),
-        );
-      }
-      if (/^(?:0+:){7}0*[01]$/.test(ip6)) return true;
-      if (/^f[cd][0-9a-f]{2}:/.test(ip6)) return true; // ULA fc00::/7
-      if (/^fe[89ab][0-9a-f]:/.test(ip6)) return true; // Link-local fe80::/10
-      if (/^ff[0-9a-f]{2}:/.test(ip6)) return true; // Multicast ff00::/8
-      if (/^64:ff9b:/.test(ip6)) return true; // NAT64 well-known prefix
+      // IPv4-translated IPv6 (::ffff:0:0:0/96, e.g. [::ffff:0:*])
+      if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0xffff && g5 === 0) return true;
+      // Unique Local Addresses (fc00::/7)
+      if ((g0 & 0xfe00) === 0xfc00) return true;
+      // Link-local (fe80::/10) and deprecated site-local (fec0::/10)
+      if ((g0 & 0xff80) === 0xfe80) return true;
+      // Multicast (ff00::/8)
+      if ((g0 & 0xff00) === 0xff00) return true;
+      // NAT64 well-known prefix (64:ff9b::/96) & local-use (64:ff9b:1::/48)
+      if (g0 === 0x0064 && g1 === 0xff9b && (g2 === 0 || g2 === 1)) return true;
       return false;
     }
 
@@ -1896,6 +2046,8 @@ function pageShell({
   ogType = "article",
   bodyClass = "",
   ogImage = SITE_IMAGE,
+  ogImageWidth = null,
+  ogImageHeight = null,
   ogImageAlt = "",
   activeSection = "articles",
   includeAnalytics = true,
@@ -1905,6 +2057,18 @@ function pageShell({
   const pageTitle = formatPageTitle(title, seoTitle);
   const metaDescription = description || "Artykuły historyczne Świadka Dziejów.";
   const ogImageUrl = absoluteUrl(ogImage, baseUrl) || `${baseUrl}${SITE_IMAGE}`;
+  const isDefaultOgImage = ogImageUrl === `${baseUrl}${SITE_IMAGE}`;
+  const resolvedOgWidth =
+    Number.isInteger(ogImageWidth) && ogImageWidth > 0 ? ogImageWidth : isDefaultOgImage ? 1200 : null;
+  const resolvedOgHeight =
+    Number.isInteger(ogImageHeight) && ogImageHeight > 0 ? ogImageHeight : isDefaultOgImage ? 630 : null;
+  const ogImageDimTags = [
+    resolvedOgWidth ? `<meta property="og:image:width" content="${resolvedOgWidth}">` : "",
+    resolvedOgHeight ? `<meta property="og:image:height" content="${resolvedOgHeight}">` : "",
+  ]
+    .filter(Boolean)
+    .map((tag) => `\n  ${tag}`)
+    .join("");
   const ogImageAltTags = ogImageAlt
     ? `\n  <meta property="og:image:alt" content="${escapeAttr(ogImageAlt)}">\n  <meta name="twitter:image:alt" content="${escapeAttr(ogImageAlt)}">`
     : "";
@@ -1914,7 +2078,7 @@ function pageShell({
       ? '<meta name="robots" content="index, follow, max-image-preview:large">'
       : '<meta name="robots" content="noindex">';
   const analyticsTags = includeAnalytics
-    ? `\n  <script async src="https://app.mumro.io/api/website-analytics/script.js?p=wa_DRu7oiXMoXiW117JsnANN4fb"></script>\n  <script defer src="/assets/sd-analytics.js?v=20261201"></script>`
+    ? `\n  <script async src="https://app.mumro.io/api/website-analytics/script.js?p=wa_DRu7oiXMoXiW117JsnANN4fb"></script>\n  <script defer src="/assets/sd-analytics.js?v=20261222"></script>`
     : "";
   const currentYear = new Date(nowMs).getUTCFullYear();
 
@@ -1936,9 +2100,7 @@ function pageShell({
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="${escapeAttr(pageTitle)}">
   <meta name="twitter:description" content="${escapeAttr(metaDescription)}">
-  <meta property="og:image" content="${escapeAttr(ogImageUrl)}">
-  <meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="630">
+  <meta property="og:image" content="${escapeAttr(ogImageUrl)}">${ogImageDimTags}
   <meta name="twitter:image" content="${escapeAttr(ogImageUrl)}">${ogImageAltTags}
   ${canonicalUrl ? `<link rel="canonical" href="${escapeAttr(canonicalUrl)}">` : ""}
   <link rel="alternate" type="application/rss+xml" title="Świadek Dziejów – artykuły" href="${baseUrl}${ARTICLES_PATH}/feed.xml">
@@ -1947,7 +2109,7 @@ function pageShell({
   <link rel="preload" href="/assets/fonts/fraunces-normal-pl.woff2" as="font" type="font/woff2" crossorigin="anonymous">
   <link rel="preload" href="/assets/fonts/inter-normal-pl.woff2" as="font" type="font/woff2" crossorigin="anonymous">
   <link rel="stylesheet" href="/assets/fonts.css?v=75203cbb7a14">
-  <link rel="stylesheet" href="/assets/articles.css?v=20261201c">${analyticsTags}
+  <link rel="stylesheet" href="/assets/articles.css?v=20261222">${analyticsTags}
   ${extraHead}
 </head>
 <body class="${escapeAttr(bodyClass)}">
@@ -1998,7 +2160,7 @@ ${body}
           <a href="${ARTICLES_PATH}">Wszystkie artykuły</a>
           <a href="/warsztat-historyczny">Warsztat czytania źródeł</a>
           <a href="/o-projekcie">O projekcie i autorze</a>
-          <a href="/o-projekcie#prywatnosc">Prywatność i statystyki</a>
+          <a href="/o-projekcie#prywatnosc">Prywatność i analityka</a>
           <a href="/">Strona główna</a>
         </div>
         <div class="footer-col">
@@ -2057,7 +2219,7 @@ function renderIndex(articles, queryParams = new URLSearchParams(), { baseUrl = 
   const topTags = collectTopTags(allPublic, 10);
   const filterBar = allPublic.length
     ? `<section class="wrap filter-section" aria-label="Wyszukiwanie i filtrowanie artykułów">
-  <form class="articles-filter" method="get" action="${ARTICLES_PATH}" role="search">
+  <form class="articles-filter" method="get" action="${ARTICLES_PATH}" role="search"${rawQuery ? ' data-server-filtered="1"' : ""}>
     <label class="sr-only" for="articleSearch">Szukaj w artykułach</label>
     <input id="articleSearch" class="filter-input" type="search" name="q" value="${escapeAttr(rawQuery)}" placeholder="Szukaj epoki lub tematu…" autocomplete="off">
     ${rawTag ? `<input type="hidden" name="tag" value="${escapeAttr(rawTag)}">` : ""}
@@ -2098,11 +2260,14 @@ function renderIndex(articles, queryParams = new URLSearchParams(), { baseUrl = 
   const featuredSearch = featured
     ? foldPolish(`${featured.title} ${featured.excerpt || ""} ${featuredCategory} ${featuredTagsRaw.join(" ")}`)
     : "";
-  const featuredCover = featured ? resolveCardCover(featured) : "";
+  const featuredCover = featured ? resolveCardCover(featured) : { src: "", ytFallback: "" };
+  const featuredThumbAttrs = featuredCover.ytFallback
+    ? ` class="yt-thumb" data-yt-fallback="${escapeAttr(featuredCover.ytFallback)}"`
+    : "";
   const featuredBlock = featured
     ? `<a class="featured-card" href="${ARTICLES_PATH}/${encodeURIComponent(featured.slug)}" data-article-item data-tags="${escapeAttr(featuredTags)}" data-search="${escapeAttr(featuredSearch)}">
   <div class="featured-media">
-    <img src="${escapeAttr(featuredCover)}" alt="" width="1200" height="630" fetchpriority="high" decoding="async">
+    <img src="${escapeAttr(featuredCover.src)}"${featuredThumbAttrs} alt="" width="1200" height="630" fetchpriority="high" decoding="async">
   </div>
   <div class="featured-body">
     <span class="featured-flag">Najnowszy artykuł${featuredCategory ? ` · <span class="card-category">${escapeHtml(featuredCategory)}</span>` : ""}</span>
@@ -2124,10 +2289,13 @@ function renderIndex(articles, queryParams = new URLSearchParams(), { baseUrl = 
           const itemCategory = article.metadata?.category ? String(article.metadata.category).trim() : "";
           const itemTags = itemTagsRaw.map((t) => foldPolish(t)).join("|");
           const itemSearch = foldPolish(`${article.title} ${article.excerpt || ""} ${itemCategory} ${itemTagsRaw.join(" ")}`);
-          const coverSrc = resolveCardCover(article);
+          const cover = resolveCardCover(article);
+          const coverThumbAttrs = cover.ytFallback
+            ? ` class="yt-thumb" data-yt-fallback="${escapeAttr(cover.ytFallback)}"`
+            : "";
           return `<a class="card" href="${ARTICLES_PATH}/${encodeURIComponent(article.slug)}" data-article-item data-tags="${escapeAttr(itemTags)}" data-search="${escapeAttr(itemSearch)}">
   <div class="card-media">
-    <img src="${escapeAttr(coverSrc)}" alt="" width="1200" height="630" loading="lazy" decoding="async">
+    <img src="${escapeAttr(cover.src)}"${coverThumbAttrs} alt="" width="1200" height="630" loading="lazy" decoding="async">
   </div>
   <div class="card-body">
     <div class="card-meta">
@@ -2188,7 +2356,8 @@ function renderArticle(article, articles, { baseUrl = DEFAULT_BASE_URL, nowMs = 
     article.excerpt ||
     stripTags(sanitized).slice(0, 180);
   const description = trimMetaDescription(rawDescription, 165);
-  const image = resolveArticleLeadImage(article, sanitized, media);
+  const leadImage = resolveArticleLeadImageMeta(article, sanitized, media);
+  const image = leadImage.url;
   const ogImageAlt = article.metadata?.og_image_alt || featuredImg?.alt || "";
   const published = isoDate(articleDate(article));
   const modified = [published, isoDate(article.updated_at)].filter(Boolean).sort().at(-1) || "";
@@ -2222,6 +2391,8 @@ function renderArticle(article, articles, { baseUrl = DEFAULT_BASE_URL, nowMs = 
     canonicalUrl: articleUrl(article, baseUrl),
     bodyClass: "page-article",
     ogImage: image || SITE_IMAGE,
+    ogImageWidth: leadImage.width,
+    ogImageHeight: leadImage.height,
     ogImageAlt,
     extraHead: extraSchemas,
     baseUrl,
@@ -2647,6 +2818,7 @@ export function createCmsServer(options = {}) {
   let rollupCache = null;
   let pendingMetricsEvents = [];
   let metricsFlushTimer = null;
+  let isShuttingDown = false;
   let renderCacheHits = 0;
   let renderCacheMisses = 0;
 
@@ -2798,6 +2970,17 @@ export function createCmsServer(options = {}) {
     return data;
   }
 
+  function scheduleMetricsFlush(delayMs = metricsFlushMs) {
+    if (isShuttingDown || metricsFlushTimer || !pendingMetricsEvents.length) return;
+    metricsFlushTimer = setTimeout(() => {
+      metricsFlushTimer = null;
+      flushMetricsBuffer().catch(() => {});
+    }, Math.max(1, delayMs));
+    if (typeof metricsFlushTimer.unref === "function") {
+      metricsFlushTimer.unref();
+    }
+  }
+
   async function flushMetricsBuffer() {
     if (metricsFlushTimer) {
       clearTimeout(metricsFlushTimer);
@@ -2826,6 +3009,9 @@ export function createCmsServer(options = {}) {
         if (pendingMetricsEvents.length + batch.length <= MAX_PENDING_METRICS) {
           pendingMetricsEvents = [...batch, ...pendingMetricsEvents];
         }
+        if (!isShuttingDown && pendingMetricsEvents.length > 0) {
+          scheduleMetricsFlush(metricsFlushMs > 0 ? metricsFlushMs : 100);
+        }
         throw err;
       }
     });
@@ -2839,15 +3025,7 @@ export function createCmsServer(options = {}) {
     if (metricsFlushMs === 0 || pendingMetricsEvents.length >= METRICS_IMMEDIATE_FLUSH_THRESHOLD) {
       return flushMetricsBuffer();
     }
-    if (!metricsFlushTimer) {
-      metricsFlushTimer = setTimeout(() => {
-        metricsFlushTimer = null;
-        flushMetricsBuffer().catch(() => {});
-      }, metricsFlushMs);
-      if (typeof metricsFlushTimer.unref === "function") {
-        metricsFlushTimer.unref();
-      }
-    }
+    scheduleMetricsFlush(metricsFlushMs);
     return Promise.resolve();
   }
 
@@ -3003,7 +3181,10 @@ export function createCmsServer(options = {}) {
 
   function redirectCanonical(res, url, pathname) {
     if (url.pathname === pathname) return false;
-    res.writeHead(301, { Location: pathname + url.search }).end();
+    withSecurityHeaders(res, "text/plain; charset=utf-8");
+    res.setHeader("Location", pathname + url.search);
+    res.statusCode = 301;
+    res.end();
     return true;
   }
 
@@ -3134,11 +3315,10 @@ export function createCmsServer(options = {}) {
         (item) => Array.isArray(item.previous_slugs) && item.previous_slugs.includes(slug),
       );
       if (movedArticle) {
-        res
-          .writeHead(301, {
-            Location: `${ARTICLES_PATH}/${encodeURIComponent(movedArticle.slug)}${url.search}`,
-          })
-          .end();
+        withSecurityHeaders(res, "text/plain; charset=utf-8");
+        res.setHeader("Location", `${ARTICLES_PATH}/${encodeURIComponent(movedArticle.slug)}${url.search}`);
+        res.statusCode = 301;
+        res.end();
         return;
       }
 
@@ -3192,6 +3372,11 @@ export function createCmsServer(options = {}) {
 
   async function close() {
     if (closingPromise) return closingPromise;
+    isShuttingDown = true;
+    if (metricsFlushTimer) {
+      clearTimeout(metricsFlushTimer);
+      metricsFlushTimer = null;
+    }
     closingPromise = (async () => {
       if (server.listening) {
         await new Promise((resolve) => server.close(() => resolve()));
