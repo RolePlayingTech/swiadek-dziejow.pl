@@ -19,6 +19,10 @@ OFFSITE_KEEP="${OFFSITE_KEEP:-14}"
 LOCAL_KEEP_DAYS="${LOCAL_KEEP_DAYS:-14}"
 STATUS_FILE="${BACKUP_STATUS_FILE:-/var/lib/swiadek-dziejow-articles/backups/last-backup-status.json}"
 
+redact_secrets() {
+  sed -E 's|(https?://)[^:@/[:space:]]+:[^@/[:space:]]+@|\1[REDACTED]@|g; s|(https?://)[^@/[:space:]]+@|\1[REDACTED]@|g; s/gh[po]_[A-Za-z0-9_]+/[REDACTED]/g; s/github_pat_[A-Za-z0-9_]+/[REDACTED]/g'
+}
+
 TS="$(date -u +"%Y%m%dT%H%M%SZ")"
 EPOCH="$(date -u +%s)"
 BASE_NAME="swiadek-daily-${TS}.tar.gz"
@@ -157,7 +161,7 @@ EOF
     else
       OFFSITE_OK="false"
       OFFSITE_ERROR="git_push_failed"
-      PUSH_ERR_SUMMARY="$(tail -n 10 "$PUSH_LOG" 2>/dev/null | tr '\n' ' ' | sed -E 's/gh[po]_[A-Za-z0-9_]+/[REDACTED]/g; s/github_pat_[A-Za-z0-9_]+/[REDACTED]/g' | cut -c1-300)"
+      PUSH_ERR_SUMMARY="$(tail -n 10 "$PUSH_LOG" 2>/dev/null | tr '\n' ' ' | redact_secrets | cut -c1-300)"
       logger -p daemon.err -t swiadek-backup "ERROR: Offsite git push failed for ${ENC_NAME}: ${PUSH_ERR_SUMMARY}"
       echo "[swiadek-backup] ERROR: Offsite git push failed: ${PUSH_ERR_SUMMARY}" >&2
     fi
@@ -174,7 +178,7 @@ EOF
       OFFSITE_OK="true"
       OFFSITE_ERROR=""
     else
-      RCLONE_ERR="$(tail -n 5 "$RCLONE_LOG" 2>/dev/null | tr '\n' ' ' | cut -c1-240)"
+      RCLONE_ERR="$(tail -n 5 "$RCLONE_LOG" 2>/dev/null | tr '\n' ' ' | redact_secrets | cut -c1-240)"
       logger -p daemon.err -t swiadek-backup "ERROR: rclone offsite copy failed: ${RCLONE_ERR}"
       echo "[swiadek-backup] ERROR: rclone offsite copy failed: ${RCLONE_ERR}" >&2
       [[ -z "$OFFSITE_ERROR" ]] && OFFSITE_ERROR="rclone_copy_failed"

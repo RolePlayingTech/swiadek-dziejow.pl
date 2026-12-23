@@ -12,8 +12,11 @@ set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MANIFEST="${REPO_DIR}/html/deploy-manifest.json"
-CMS_DATA_FILE="${ARTICLES_DATA_DIR:-/var/lib/swiadek-dziejow-articles}/articles.json"
+CMS_DATA_DIR="${ARTICLES_DATA_DIR:-/var/lib/swiadek-dziejow-articles}"
+CMS_DATA_FILE="${CMS_DATA_DIR}/articles.json"
 BASE_URL="${SMOKE_BASE_URL:-https://swiadek-dziejow.pl}"
+CMS_SVC_USER="${DEPLOY_CMS_USER:-swiadek-cms}"
+NODE_BIN="$(command -v node)"
 
 SUDO_CMD="${DEPLOY_SUDO_CMD-sudo}"
 SYSTEMCTL_CMD="${DEPLOY_SYSTEMCTL_CMD:-systemctl}"
@@ -43,6 +46,33 @@ done
 run_priv() {
   if [[ -n "$SUDO_CMD" ]]; then
     "$SUDO_CMD" "$@"
+  else
+    "$@"
+  fi
+}
+
+has_direct_cms_restore_access() {
+  local target_dir
+  target_dir="$(dirname "$CMS_DATA_FILE")"
+  if [[ -d "$target_dir" ]]; then
+    [[ -r "$target_dir" && -w "$target_dir" && -x "$target_dir" ]] || return 1
+  else
+    local parent_dir
+    parent_dir="$(dirname "$target_dir")"
+    [[ -w "$parent_dir" && -x "$parent_dir" ]] || return 1
+  fi
+  if [[ -e "$CMS_DATA_FILE" ]]; then
+    [[ -r "$CMS_DATA_FILE" && -w "$CMS_DATA_FILE" ]] || return 1
+  fi
+  [[ -r "$RESTORE_ARTICLES" && -r "${RESTORE_ARTICLES}.sha256" ]] || return 1
+  return 0
+}
+
+run_as_cms() {
+  if [[ -n "$SUDO_CMD" ]] && id -u "$CMS_SVC_USER" >/dev/null 2>&1; then
+    run_priv -u "$CMS_SVC_USER" "$@"
+  elif [[ -n "$SUDO_CMD" ]]; then
+    run_priv "$@"
   else
     "$@"
   fi
@@ -85,7 +115,11 @@ chmod 0644 "$MANIFEST"
 
 if [[ -n "$RESTORE_ARTICLES" ]]; then
   echo "[rollback] Explicitly restoring CMS articles from ${RESTORE_ARTICLES}..."
-  node "${REPO_DIR}/scripts/backup-articles.mjs" --restore "$RESTORE_ARTICLES" --target "$CMS_DATA_FILE"
+  if has_direct_cms_restore_access; then
+    "$NODE_BIN" "${REPO_DIR}/scripts/backup-articles.mjs" --restore "$RESTORE_ARTICLES" --target "$CMS_DATA_FILE"
+  else
+    run_as_cms "$NODE_BIN" "${REPO_DIR}/scripts/backup-articles.mjs" --restore "$RESTORE_ARTICLES" --target "$CMS_DATA_FILE"
+  fi
 fi
 
 if [[ -n "$RESTORE_NGINX" ]]; then

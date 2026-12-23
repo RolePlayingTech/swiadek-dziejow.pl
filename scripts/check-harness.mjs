@@ -243,19 +243,21 @@ export function extractLocationBlocks(conf) {
   return blocks;
 }
 
-function parseGoalSetFromServer(serverSrc) {
-  const m = serverSrc.match(/const\s+ALLOWED_ANALYTICS_GOALS\s*=\s*new\s+Set\(\s*\[([\s\S]*?)\]\s*\)/);
+export function parseGoalSetFromServer(serverSrc) {
+  const m = serverSrc.match(/const\s+ALLOWED_ANALYTICS_GOALS\s*=\s*new\s+Set\(\s*\[([\s\S]*?)\]\s*,?\s*\)/);
   if (!m) return null;
   const goals = [...m[1].matchAll(/["']([a-z0-9_]+)["']/g)].map((x) => x[1]);
   return new Set(goals);
 }
 
-function parseGoalSetFromAnalyticsJs(jsSrc) {
-  const splitMatch = jsSrc.match(/GOALS\s*=\s*new\s+Set\(\s*["']([^"']+)["']\.split\(\s*["'],["']\s*\)\s*\)/);
+export function parseGoalSetFromAnalyticsJs(jsSrc) {
+  const splitMatch = jsSrc.match(
+    /GOALS\s*=\s*new\s+Set\(\s*["']([^"']+)["']\s*\.split\(\s*["'],["']\s*,?\s*\)\s*,?\s*\)/,
+  );
   if (splitMatch) {
     return new Set(splitMatch[1].split(",").map((s) => s.trim()).filter(Boolean));
   }
-  const arrMatch = jsSrc.match(/GOALS\s*=\s*new\s+Set\(\s*\[([\s\S]*?)\]\s*\)/);
+  const arrMatch = jsSrc.match(/GOALS\s*=\s*new\s+Set\(\s*\[([\s\S]*?)\]\s*,?\s*\)/);
   if (arrMatch) {
     return new Set([...arrMatch[1].matchAll(/["']([a-z0-9_]+)["']/g)].map((x) => x[1]));
   }
@@ -351,21 +353,36 @@ async function main() {
     }
   }
 
-  // 5. Zero analytics tags on 404 pages
-  for (const errPage of ["html/404.html", "html/historia-technologii/404.html"]) {
+  // 5. Zero analytics tags, mandatory noindex, and zero canonical links on 404 pages
+  for (const errPage of ["html/404.html", "html/historia-polski/404.html", "html/historia-technologii/404.html"]) {
     if (await fileExists(errPage)) {
       const html404 = await fs.readFile(path.join(ROOT, errPage), "utf8");
       if (/website-analytics\/script\.js|sd-analytics\.js|wa_DRu7oiXMoXiW117JsnANN4fb/.test(html404)) {
         throw new Error(`404 error page ${errPage} must not contain analytics scripts or tracking IDs`);
       }
+      const hasNoindex =
+        /<meta\b[^>]*\bname\s*=\s*["']robots["'][^>]*\bcontent\s*=\s*["'][^"']*\bnoindex\b/i.test(html404) ||
+        /<meta\b[^>]*\bcontent\s*=\s*["'][^"']*\bnoindex\b[^"']*["'][^>]*\bname\s*=\s*["']robots["']/i.test(html404);
+      if (!hasNoindex) {
+        throw new Error(`404 error page ${errPage} must declare <meta name="robots" content="noindex...">`);
+      }
+      if (/<link\b[^>]*\brel\s*=\s*["'][^"']*\bcanonical\b[^"']*["']/i.test(html404)) {
+        throw new Error(`404 error page ${errPage} must not contain rel="canonical"`);
+      }
     }
   }
 
-  // 6. PartyStage HOLD guard: forbid promotional links in live portal HTML/JS while HOLD is active
+  // 6. PartyStage HOLD guard: forbid promotional links in live portal HTML/JS/CMS/fixtures while HOLD is active
   const partyStageStatus = spec.partystage_integration?.status || "HOLD";
   if (partyStageStatus === "HOLD") {
     const portalSurfaceFiles = allTracked.filter(
-      (f) => /^html\/[^/]+\.html$/.test(f) || /^html\/assets\/[^/]+\.js$/.test(f),
+      (f) =>
+        /^html\/[^/]+\.html$/.test(f) ||
+        /^html\/assets\/[^/]+\.js$/.test(f) ||
+        /^html\/historia-polski\/.*\.html$/.test(f) ||
+        /^html\/historia-technologii\/.*\.html$/.test(f) ||
+        f === "articles-cms/server.js" ||
+        /^articles-cms\/fixtures\/[^/]+\.json$/.test(f),
     );
     for (const rel of portalSurfaceFiles) {
       const content = await fs.readFile(path.join(ROOT, rel), "utf8");

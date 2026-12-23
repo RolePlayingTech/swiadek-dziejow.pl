@@ -18,8 +18,10 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CMS_DATA_DIR="${ARTICLES_DATA_DIR:-/var/lib/swiadek-dziejow-articles}"
 CMS_DATA_FILE="${CMS_DATA_DIR}/articles.json"
 LEGACY_DATA_FILE="${REPO_DIR}/articles-cms/data/articles.json"
-BACKUP_DIR="${ARTICLES_BACKUP_DIR:-/var/lib/swiadek-dziejow-articles/backups}"
+BACKUP_DIR="${ARTICLES_BACKUP_DIR:-${CMS_DATA_DIR}/backups}"
 BASE_URL="${SMOKE_BASE_URL:-https://swiadek-dziejow.pl}"
+CMS_SVC_USER="${DEPLOY_CMS_USER:-swiadek-cms}"
+NODE_BIN="$(command -v node)"
 
 GIT_REMOTE="${DEPLOY_GIT_REMOTE:-origin}"
 GIT_BRANCH="${DEPLOY_GIT_BRANCH:-main}"
@@ -51,6 +53,37 @@ done
 run_priv() {
   if [[ -n "$SUDO_CMD" ]]; then
     "$SUDO_CMD" "$@"
+  else
+    "$@"
+  fi
+}
+
+has_direct_cms_access() {
+  if [[ -d "$CMS_DATA_DIR" ]]; then
+    [[ -r "$CMS_DATA_DIR" && -w "$CMS_DATA_DIR" && -x "$CMS_DATA_DIR" ]] || return 1
+  else
+    local parent_dir
+    parent_dir="$(dirname "$CMS_DATA_DIR")"
+    [[ -w "$parent_dir" && -x "$parent_dir" ]] || return 1
+  fi
+  if [[ -e "$CMS_DATA_FILE" ]]; then
+    [[ -r "$CMS_DATA_FILE" && -w "$CMS_DATA_FILE" ]] || return 1
+  fi
+  if [[ -d "$BACKUP_DIR" ]]; then
+    [[ -r "$BACKUP_DIR" && -w "$BACKUP_DIR" && -x "$BACKUP_DIR" ]] || return 1
+  else
+    local backup_parent
+    backup_parent="$(dirname "$BACKUP_DIR")"
+    [[ -w "$backup_parent" && -x "$backup_parent" ]] || return 1
+  fi
+  return 0
+}
+
+run_as_cms() {
+  if [[ -n "$SUDO_CMD" ]] && id -u "$CMS_SVC_USER" >/dev/null 2>&1; then
+    run_priv -u "$CMS_SVC_USER" "$@"
+  elif [[ -n "$SUDO_CMD" ]]; then
+    run_priv "$@"
   else
     "$@"
   fi
@@ -149,10 +182,26 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
 fi
 
 echo "[deploy] 3/7 Backing up & verifying live CMS articles data..."
-if [[ -f "$CMS_DATA_FILE" ]]; then
-  node scripts/backup-articles.mjs --source "$CMS_DATA_FILE" --backup-dir "$BACKUP_DIR"
-elif [[ -f "$LEGACY_DATA_FILE" ]]; then
-  node scripts/backup-articles.mjs --source "$LEGACY_DATA_FILE" --backup-dir "$BACKUP_DIR" --migrate-to "$CMS_DATA_FILE"
+if has_direct_cms_access; then
+  if [[ -f "$CMS_DATA_FILE" ]]; then
+    "$NODE_BIN" "${REPO_DIR}/scripts/backup-articles.mjs" --source "$CMS_DATA_FILE" --backup-dir "$BACKUP_DIR"
+  elif [[ -f "$LEGACY_DATA_FILE" ]]; then
+    "$NODE_BIN" "${REPO_DIR}/scripts/backup-articles.mjs" --source "$LEGACY_DATA_FILE" --backup-dir "$BACKUP_DIR" --migrate-to "$CMS_DATA_FILE"
+  fi
+else
+  # Same-session transition after `usermod -aG swiadek-cms` + `chown swiadek-cms:swiadek-cms`:
+  # current shell lacks updated supplementary groups, so invoke backup-articles.mjs as CMS user.
+  if run_as_cms test -f "$CMS_DATA_FILE"; then
+    run_as_cms "$NODE_BIN" "${REPO_DIR}/scripts/backup-articles.mjs" --source "$CMS_DATA_FILE" --backup-dir "$BACKUP_DIR"
+  elif [[ -f "$LEGACY_DATA_FILE" ]]; then
+    if [[ ! -d "$CMS_DATA_DIR" ]]; then
+      run_priv mkdir -p "$CMS_DATA_DIR" "$BACKUP_DIR"
+      if id -u "$CMS_SVC_USER" >/dev/null 2>&1; then
+        run_priv chown "${CMS_SVC_USER}:${CMS_SVC_USER}" "$CMS_DATA_DIR" "$BACKUP_DIR"
+      fi
+    fi
+    run_as_cms "$NODE_BIN" "${REPO_DIR}/scripts/backup-articles.mjs" --source "$LEGACY_DATA_FILE" --backup-dir "$BACKUP_DIR" --migrate-to "$CMS_DATA_FILE"
+  fi
 fi
 
 MUTATION_STARTED=1
