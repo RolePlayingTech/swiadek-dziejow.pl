@@ -1,5 +1,71 @@
+# Świadek Dziejów — robots.txt
+# Machine-readable summaries for LLMs and AI search:
+# https://swiadek-dziejow.pl/llms.txt
+# https://swiadek-dziejow.pl/llms-full.txt
+
 User-agent: *
 Allow: /
 Disallow: /api/
+Disallow: /deploy-manifest.json
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /api/
+Disallow: /deploy-manifest.json
+
+User-agent: ChatGPT-User
+Allow: /
+Disallow: /api/
+Disallow: /deploy-manifest.json
+
+User-agent: GPTBot
+Allow: /
+Disallow: /api/
+Disallow: /deploy-manifest.json
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /api/
+Disallow: /deploy-manifest.json
+
+User-agent: Perplexity-User
+Allow: /
+Disallow: /api/
+Disallow: /deploy-manifest.json
+
+User-agent: Claude-SearchBot
+Allow: /
+Disallow: /api/
+Disallow: /deploy-manifest.json
+
+User-agent: Claude-User
+Allow: /
+Disallow: /api/
+Disallow: /deploy-manifest.json
+
+User-agent: ClaudeBot
+Allow: /
+Disallow: /api/
+Disallow: /deploy-manifest.json
+
+User-agent: Google-Extended
+Allow: /
+Disallow: /api/
+Disallow: /deploy-manifest.json
+
+User-agent: Applebot-Extended
+Allow: /
+Disallow: /api/
+Disallow: /deploy-manifest.json
+
+User-agent: Googlebot
+Allow: /
+Disallow: /api/
+Disallow: /deploy-manifest.json
+
+User-agent: Bingbot
+Allow: /
+Disallow: /api/
+Disallow: /deploy-manifest.json
 
 Sitemap: https://swiadek-dziejow.pl/sitemap.xml

@@ -1,7 +1,7 @@
 /* ============================================================================
    Lokalny dev-server dla swiadek-dziejow.pl
    - serwuje statyczny katalog html/ (strona główna, historia-polski, assets)
-   - proxuje /artykuly-historyczne* i /api/mumro* do CMS-a (articles-cms)
+   - proxuje /artykuly-historyczne*, /api/mumro*, /sitemap.xml, /llms.txt i /llms-full.txt do CMS-a (articles-cms)
    - uruchamia CMS jako proces potomny
 
    Uruchomienie:  node dev-server.js
@@ -248,7 +248,14 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (pathname === "/artykuly-historyczne" || pathname.startsWith("/artykuly-historyczne/") || pathname.startsWith("/api/mumro")) {
+  if (
+    pathname === "/sitemap.xml" ||
+    pathname === "/llms.txt" ||
+    pathname === "/llms-full.txt" ||
+    pathname === "/artykuly-historyczne" ||
+    pathname.startsWith("/artykuly-historyczne/") ||
+    pathname.startsWith("/api/mumro")
+  ) {
     proxyToCms(req, res);
     return;
   }

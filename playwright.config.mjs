@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineConfig, devices } from "@playwright/test";
+import { defineConfig, devices, chromium } from "@playwright/test";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEV_PORT = Number(process.env.E2E_DEV_PORT || 18080);
@@ -17,11 +17,46 @@ if (fs.existsSync(seedSrc)) {
   fs.copyFileSync(seedSrc, path.join(E2E_DATA_DIR, "articles.json"));
 }
 
-const LOCAL_HEADLESS_SHELL =
-  "/home/admin/.cache/ms-playwright/chromium_headless_shell-1243/chrome-headless-shell-linux64/chrome-headless-shell";
-const executablePath =
-  process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ||
-  (fs.existsSync(LOCAL_HEADLESS_SHELL) ? LOCAL_HEADLESS_SHELL : undefined);
+function resolveChromiumExecutablePath() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH) {
+    return process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+  }
+  if (process.env.CI) {
+    return undefined;
+  }
+  try {
+    const defaultExe = chromium.executablePath();
+    if (defaultExe && fs.existsSync(defaultExe)) return undefined;
+  } catch {
+    // Fall through to local ms-playwright cache discovery.
+  }
+  const cacheDir = process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(os.homedir(), ".cache", "ms-playwright");
+  if (!fs.existsSync(cacheDir)) return undefined;
+  try {
+    const candidates = fs
+      .readdirSync(cacheDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && /^chromium_headless_shell-\d+$/.test(entry.name))
+      .map((entry) => ({
+        rev: Number(entry.name.split("-").pop()),
+        dir: path.join(cacheDir, entry.name),
+      }))
+      .sort((a, b) => b.rev - a.rev);
+    for (const candidate of candidates) {
+      for (const rel of [
+        path.join("chrome-headless-shell-linux64", "chrome-headless-shell"),
+        path.join("chrome-linux", "headless_shell"),
+      ]) {
+        const full = path.join(candidate.dir, rel);
+        if (fs.existsSync(full)) return full;
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+const executablePath = resolveChromiumExecutablePath();
 
 export default defineConfig({
   testDir: "./tests/e2e",
